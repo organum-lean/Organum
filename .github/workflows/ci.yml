@@ -18,17 +18,15 @@ jobs:
       - run: |
           sudo apt-get install -y -q bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      # Rules 1-2: build with the pinned toolchain; replay through the kernel;
-      # fail on any axiom beyond propext, Classical.choice, Quot.sound.
       - uses: leanprover/lean-action@v1
-        with:
-          lake-check: "true"
+      # Rules 1-2, Lean's own tool: build in a sandbox, replay through the kernel,
+      # fail on any axiom beyond propext, Classical.choice, Quot.sound.
+      - run: lake check
       # Rules 3-5: append-only, entry shape, names, intake, lake.
       - run: python3 scripts/check.py check
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
-          PR_ASSOCIATION: ${{ github.event.pull_request.author_association }}
           LAKE_URL: ${{ vars.LAKE_URL }}
       - run: python3 scripts/check.py certificates
 

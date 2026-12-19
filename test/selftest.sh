@@ -5,16 +5,16 @@ set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 TODAY=$(date -u +%F); ME=tester; fails=0
 T=$(mktemp -d); cp -r "$ROOT/." "$T"; cd "$T"; rm -rf .git
-git init -q; git -c user.name=t -c user.email=t@t commit -qm base --allow-empty; git add -A
+echo maint > MAINTAINERS; git init -q; git -c user.name=t -c user.email=t@t commit -qm base --allow-empty; git add -A
 git -c user.name=t -c user.email=t@t commit -qm base
 INT="{ source := \"none\", entered := \"$TODAY\", route := \"manual\", submitter := \"$ME\" }"
 
 entry () {  # entry FILE BODY: an entry file importing Core and whatever follows
   printf 'import Organum.Core\n%s\n\nnamespace Organum\n\n%s\n\nend Organum\n' "${3:-}" "$2" > "Organum/$1.lean"; }
 
-run () {  # run EXPECT LABEL [ASSOCIATION]: commit, build, check against the last base
+run () {  # run EXPECT LABEL [AUTHOR]: commit, build, check against the last base
   git add -A; git -c user.name=t -c user.email=t@t commit -qm "$2"
-  if lake build -q >/dev/null 2>&1 && BASE_SHA=$BASE PR_AUTHOR=$ME PR_ASSOCIATION=${3:-NONE} \
+  if lake build -q >/dev/null 2>&1 && BASE_SHA=$BASE PR_AUTHOR=${3:-$ME} \
        python3 scripts/check.py check >/tmp/out 2>&1; then got=pass; else got=fail; fi
   if [ "$got" = "$1" ]; then echo "ok   $2 ($got) $(grep -m1 -o "error::.*" /tmp/out)"; else echo "FAIL $2: expected $1, got $got"; cat /tmp/out; fails=1; fi
   git reset -q --hard "$BASE"; git clean -qfd Organum scripts; }
@@ -67,7 +67,7 @@ rm "Organum/Retract_$REC.lean";                     run fail "deletion of a merg
 cp "Organum/$REC.lean" Organum/R0000000000000000.lean
 sed -i "s/$REC/R0000000000000000/g" Organum/R0000000000000000.lean;  run fail "record not named by its hash"
 echo x > scripts/extra.txt;                         run fail "non-entry file from a non-maintainer"
-echo x > scripts/extra.txt;                         run pass "non-entry file from a maintainer" MEMBER
+echo x > scripts/extra.txt;                         run pass "non-entry file from a maintainer" maint
 entry Good "${W//Bad/Good}";                        run pass "a good word"
 
 rm -rf "$T"; exit $fails

@@ -63,7 +63,7 @@ Helpers go in the same file as `private` lemmas. `entered` is the day it merges 
 1. Builds with the pinned toolchain, in Lean's sandbox (`lake check`).
 2. Every declaration's axioms are within `propext`, `Classical.choice`, `Quot.sound`.
 3. Append-only: a pull request only adds files under `Organum/`. A better word is a
-   new word plus a bridge theorem.
+   new word plus a bridge theorem. Only logins in `MAINTAINERS` may change other files.
 4. Shape: one public declaration with a docstring, under 100 KB, imports only
    `Organum.*`, and no code that runs at build time (`#eval`, `macro`, `elab`,
    `set_option`, attributes, `sorry`, `native_decide`, ...): nobody reviews, so building

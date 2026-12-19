@@ -11,13 +11,11 @@ No dependencies beyond Python 3.
 Environment for `check` (set by CI on pull requests; leave unset elsewhere):
   BASE_SHA        compare against this commit (append-only, intake rules)
   PR_AUTHOR       GitHub login of the pull request's author
-  PR_ASSOCIATION  author's association with the repo (OWNER, MEMBER, ...)
   LAKE_URL        public base URL of the lake; objects are at LAKE_URL/<hash>
 """
 import datetime, hashlib, json, os, re, subprocess, sys, urllib.parse, urllib.request
 
 BOT = "organum-bot[bot]"
-MAINTAINERS = {"OWNER", "MEMBER", "COLLABORATOR"}
 MAX_BYTES = 100_000
 FORBIDDEN = ["axiom", "sorry", "native_decide", "run_cmd", "run_tac", "run_elab",
              "run_meta", "by_elab", "elab", "macro", "syntax", "notation", "initialize",
@@ -90,6 +88,11 @@ def changed():
                          capture_output=True, text=True, check=True).stdout
     return [tuple(l.split("\t", 1)) for l in out.splitlines()]
 
+def maintainers(base):
+    """Logins in MAINTAINERS as of the base commit, so a PR cannot add itself."""
+    out = subprocess.run(["git", "show", base + ":MAINTAINERS"], capture_output=True, text=True)
+    return set(out.stdout.split())
+
 def check_intake(e, author, today):
     name, it = e["name"], e.get("intake") or {}
     try:
@@ -122,9 +125,11 @@ def check():
     files = ["Organum/" + f for f in entry_files() if f != "Core.lean"]
     base = os.environ.get("BASE_SHA")
     added = set(files)
-    if base:   # rule 3, append-only
+    bootstrap = base and subprocess.run(["git", "cat-file", "-e", base + ":Organum/Core.lean"],
+                                       stderr=subprocess.DEVNULL).returncode
+    if base and not bootstrap:   # rule 3, append-only (from the first PR that adds Core on)
         author = os.environ.get("PR_AUTHOR", "")
-        maintainer = os.environ.get("PR_ASSOCIATION", "") in MAINTAINERS
+        maintainer = author in maintainers(base)
         added = set()
         for status, path in changed():
             if path.startswith("Organum/"):
@@ -151,7 +156,7 @@ def check():
             target = by_name.get("Organum." + e.get("retracts", ""))
             if not target or target.get("kind") != "record" or stem != "Retract_" + e["retracts"]:
                 err(f"{path}: a retraction is named Retract_<record> and names an existing record")
-        if base: check_intake(e, author, datetime.datetime.now(datetime.timezone.utc).date())
+        if base and not bootstrap: check_intake(e, author, datetime.datetime.now(datetime.timezone.utc).date())
     for x in errors: print("::error::" + x)
     print(f"{len(by_name)} entries, {len(added)} checked, {len(errors)} errors")
     sys.exit(1 if errors else 0)
