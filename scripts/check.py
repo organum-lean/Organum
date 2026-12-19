@@ -5,7 +5,7 @@ declaration through the kernel and rejects axioms beyond the standard three.
 No dependencies beyond Python 3.
 
   check.py check         all rules; run by CI after `lake build`
-  check.py name FILE     print the hash name a record file must have
+  check.py name FILE     rename the records in FILE to their hash names (build first)
   check.py certificates  print every claim's certificate as JSON
 
 Environment for `check` (set by CI on pull requests; leave unset elsewhere):
@@ -21,18 +21,22 @@ FORBIDDEN = ["axiom", "sorry", "native_decide", "run_cmd", "run_tac", "run_elab"
              "run_meta", "by_elab", "elab", "macro", "syntax", "notation", "initialize",
              "unsafe", "extern", "implemented_by", "set_option", "attribute",
              "macro_rules", "elab_rules", "builtin_initialize", "declare_syntax_cat"]
-NAME = {"record": r"R[0-9a-f]{16}", "retraction": r"Retract_R[0-9a-f]{16}",
-        "claim": r"[a-z][a-z0-9_]*", "word": r"[A-Z][A-Za-z0-9]*"}
-DECL = re.compile(r"^((?:private|protected|noncomputable|partial|nonrec)\s+)*"
-                  r"(def|theorem|lemma|abbrev|structure|inductive|class|instance|opaque)\b\s*([^\s:({\[]*)",
-                  re.M)
+RECORD = r"R[0-9a-f]{16}"
 
 errors = []
 def err(msg): errors.append(msg)
 
-def record_name(text, name="R"):
-    """R + first 16 hex of sha256 of the file text with its own name replaced by R."""
-    return "R" + hashlib.sha256(text.replace(name, "R").encode()).hexdigest()[:16]
+def record_name(e):
+    """R + first 16 hex of sha256 of the record's declaration (docstring to end),
+    with its own name replaced by R, so the name does not depend on itself."""
+    lines = open(path_of(e), encoding="utf-8").read().splitlines()
+    a, b = e["lines"]
+    own = short(e)
+    text = "\n".join(lines[a - 1:b]).replace(own, "R")
+    return "R" + hashlib.sha256(text.encode()).hexdigest()[:16]
+
+def short(e): return e["name"].rsplit(".", 1)[-1]
+def path_of(e): return "Organum/" + e["module"][len("Organum."):] + ".lean"
 
 def code_only(text):
     """The text with comments, docstrings and string literals blanked out."""
@@ -58,7 +62,7 @@ def entry_files():
     return sorted(f for f in os.listdir("Organum") if f.endswith(".lean"))
 
 def shape(path):
-    """Rule 4, from the text: size, imports, forbidden tokens, one public declaration."""
+    """Rule 4, from the text: size, imports, nothing that runs at build time."""
     stem, text = path[len("Organum/"):-len(".lean")], open(path, encoding="utf-8").read()
     if "/" in stem: err(f"{path}: entries live directly in Organum/, no folders")
     if len(text.encode()) > MAX_BYTES: err(f"{path}: over {MAX_BYTES} bytes")
@@ -69,17 +73,15 @@ def shape(path):
     if re.search(r"(?m)^\s*#[a-z]", code): err(f"{path}: forbidden `#` command")
     for m in re.finditer(r"(?m)^import\s+(\S+)", code):
         if not m.group(1).startswith("Organum."): err(f"{path}: imports {m.group(1)}; only Organum.* allowed")
-    public = [m.group(3) for m in DECL.finditer(code)
-              if "private" not in (m.group(1) or "") and m.group(2) != "instance"]
-    for name in public:
-        if name not in (stem, stem + "_intake"):
-            err(f"{path}: public declaration `{name}`; only `{stem}` and `{stem}_intake` (make helpers private)")
 
 def entries():
+    """One dict per file ("module" without "name") and per declaration."""
     mods = ["Organum." + f[:-5] for f in entry_files()]
     out = subprocess.run(["lake", "env", "lean", "--run", "scripts/Entries.lean", *mods],
                          capture_output=True, text=True)
-    if out.returncode: sys.exit("Entries.lean failed:\n" + out.stderr + out.stdout)
+    if out.returncode:   # e.g. two files declare one name, so they cannot be imported together
+        print("::error::Entries.lean failed: " + (out.stderr + out.stdout).strip().replace("\n", " "))
+        sys.exit(1)
     return [json.loads(l) for l in out.stdout.splitlines() if l.strip()]
 
 def changed():
@@ -127,8 +129,8 @@ def check():
     added = set(files)
     bootstrap = base and subprocess.run(["git", "cat-file", "-e", base + ":Organum/Core.lean"],
                                        stderr=subprocess.DEVNULL).returncode
+    author = os.environ.get("PR_AUTHOR", "")
     if base and not bootstrap:   # rule 3, append-only (from the first PR that adds Core on)
-        author = os.environ.get("PR_AUTHOR", "")
         maintainer = author in maintainers(base)
         added = set()
         for status, path in changed():
@@ -138,28 +140,38 @@ def check():
             elif not maintainer:
                 err(f"{path}: only entries under Organum/ may be added by a pull request")
     for path in sorted(added): shape(path)
-    by_name = {}
-    for e in entries():
-        by_name[e["name"]] = e
-        for x in e.get("errors", []): err(f"{e['name']}: {x}")
-    for path in sorted(added):
-        stem = path[len("Organum/"):-len(".lean")]
-        e = by_name.get("Organum." + stem)
-        if not e or "kind" not in e: continue
-        if not re.fullmatch(NAME[e["kind"]], stem) or (e["kind"] == "word" and re.fullmatch(NAME["record"], stem)):
-            err(f"{path}: a {e['kind']} must be named like {NAME[e['kind']]}")
-        if not e.get("doc"): err(f"{path}: the entry needs a docstring")
+    es = entries()
+    by_name = {e["name"]: e for e in es if "name" in e}
+    for e in es:
+        for x in e.get("errors", []): err(f"{e.get('name', e['module'])}: {x}")
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    for e in es:
+        if path_of(e) not in added: continue
+        if "name" not in e:   # the file: its shared Intake
+            if base and not bootstrap and e["intake"]: check_intake(dict(e, name=e["module"], kind="file"), author, today)
+            continue
         if e["kind"] == "record":
-            want = record_name(open(path, encoding="utf-8").read(), stem)
-            if stem != want: err(f"{path}: record must be named {want}")
+            want = record_name(e)
+            if short(e) != want: err(f"{e['name']}: a record is named by its hash: {want} (run check.py name)")
+            if base and not bootstrap: check_intake(e, author, today)
+        elif re.fullmatch(RECORD, short(e)):
+            err(f"{e['name']}: names like R + 16 hex are kept for records")
         if e["kind"] == "retraction":
             target = by_name.get("Organum." + e.get("retracts", ""))
-            if not target or target.get("kind") != "record" or stem != "Retract_" + e["retracts"]:
-                err(f"{path}: a retraction is named Retract_<record> and names an existing record")
-        if base and not bootstrap: check_intake(e, author, datetime.datetime.now(datetime.timezone.utc).date())
+            if not target or target["kind"] != "record":
+                err(f"{e['name']}: retracts {e.get('retracts')!r}, which is not a record")
     for x in errors: print("::error::" + x)
-    print(f"{len(by_name)} entries, {len(added)} checked, {len(errors)} errors")
+    print(f"{len(by_name)} declarations, {len(added)} files checked, {len(errors)} errors")
     sys.exit(1 if errors else 0)
+
+def name(path):
+    """Rename every record in a file to its hash name, throughout the file."""
+    text = open(path, encoding="utf-8").read()
+    for e in entries():
+        if e.get("kind") == "record" and path_of(e) == path and short(e) != record_name(e):
+            print(f"{short(e)} -> {record_name(e)}")
+            text = re.sub(rf"\b{short(e)}\b", record_name(e), text)
+    open(path, "w", encoding="utf-8").write(text)
 
 def certificates():
     """Every claim's certificate; records with a retraction are flagged, not removed."""
@@ -173,7 +185,6 @@ def certificates():
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "check": check()
-    elif cmd == "name": print(record_name(open(sys.argv[2], encoding="utf-8").read(),
-                                          os.path.basename(sys.argv[2])[:-len(".lean")]))
+    elif cmd == "name": name(sys.argv[2])
     elif cmd == "certificates": certificates()
     else: sys.exit(__doc__)
