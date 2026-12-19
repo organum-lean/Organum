@@ -86,5 +86,5 @@ certificates` lists, for each claim, its axioms and the records it rests on.
 
 ## Licence
 
-Code: see `LICENSE`. Organum's own records: CC-BY 4.0. Objects in the lake keep their
+Code: Apache-2.0 (`LICENSE`). Organum's own records: CC-BY 4.0. Objects in the lake keep their
 source's licence.
