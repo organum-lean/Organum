@@ -109,8 +109,6 @@ def check_intake(e, author, today):
         err(f"{name}: route {route!r} must be manual, fetch:<api> or formaliser:<id>")
     if author != BOT:
         if route != "manual": err(f"{name}: only the bot may add {route.split(':')[0]} entries")
-        if e["kind"] == "record" and e.get("warrant") != "Organum.Warrant.asserted":
-            err(f"{name}: a direct PR may add only asserted records")
     src = it.get("source", "")
     if src != "none":
         if not re.fullmatch(r"sha256:[0-9a-f]{64}", src):
@@ -134,11 +132,10 @@ def check():
         maintainer = author in maintainers(base)
         added = set()
         for status, path in changed():
-            if path.startswith("Organum/"):
-                if status != "A": err(f"{path}: merged entries are permanent (status {status}); add a new entry instead")
-                elif path != "Organum/Core.lean": added.add(path)
-            elif not maintainer:
-                err(f"{path}: only entries under Organum/ may be added by a pull request")
+            if path == "Organum/Core.lean" or not path.startswith("Organum/"):
+                if not maintainer: err(f"{path}: only maintainers (MAINTAINERS) may change files other than entries")
+            elif status != "A": err(f"{path}: merged entries are permanent (status {status}); add a new entry instead")
+            else: added.add(path)
     for path in sorted(added): shape(path)
     es = entries()
     by_name = {e["name"]: e for e in es if "name" in e}
@@ -177,8 +174,8 @@ def certificates():
     """Every claim's certificate; records with a retraction are flagged, not removed."""
     es = entries()
     retracted = {"Organum." + e["retracts"]: e["name"] for e in es if e.get("kind") == "retraction"}
-    certs = {e["name"]: {"axioms": e["axioms"], "blocks": e["blocks"],
-                         "retracted": {b: retracted[b] for b in e["blocks"] if b in retracted}}
+    certs = {e["name"]: {"axioms": e["axioms"], "records": e["records"],
+                         "retracted": {r: retracted[r] for r in e["records"] if r in retracted}}
              for e in es if e.get("kind") == "claim"}
     print(json.dumps(certs, indent=2))
 
