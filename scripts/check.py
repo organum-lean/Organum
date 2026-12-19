@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""Organum's checks (build spec section 5) that Lean does not already do.
+`lake check` (run first by CI) builds in a sandbox, replays every
+declaration through the kernel and rejects axioms beyond the standard three.
+No dependencies beyond Python 3.
+
+  check.py check         all rules; run by CI after `lake build`
+  check.py name FILE     print the hash name a record file must have
+  check.py certificates  print every claim's certificate as JSON
+
+Environment for `check` (set by CI on pull requests; leave unset elsewhere):
+  BASE_SHA        compare against this commit (append-only, intake rules)
+  PR_AUTHOR       GitHub login of the pull request's author
+  LAKE_URL        public base URL of the lake; objects are at LAKE_URL/<hash>
+"""
+import datetime, hashlib, json, os, re, subprocess, sys, urllib.parse, urllib.request
+
+BOT = "organum-bot[bot]"
+MAX_BYTES = 100_000
+FORBIDDEN = ["axiom", "sorry", "native_decide", "run_cmd", "run_tac", "run_elab",
+             "run_meta", "by_elab", "elab", "macro", "syntax", "notation", "initialize",
+             "unsafe", "extern", "implemented_by", "set_option", "attribute",
+             "macro_rules", "elab_rules", "builtin_initialize", "declare_syntax_cat"]
+NAME = {"record": r"R[0-9a-f]{16}", "retraction": r"Retract_R[0-9a-f]{16}",
+        "claim": r"[a-z][a-z0-9_]*", "word": r"[A-Z][A-Za-z0-9]*"}
+DECL = re.compile(r"^((?:private|protected|noncomputable|partial|nonrec)\s+)*"
+                  r"(def|theorem|lemma|abbrev|structure|inductive|class|instance|opaque)\b\s*([^\s:({\[]*)",
+                  re.M)
+
+errors = []
+def err(msg): errors.append(msg)
+
+def record_name(text, name="R"):
+    """R + first 16 hex of sha256 of the file text with its own name replaced by R."""
+    return "R" + hashlib.sha256(text.replace(name, "R").encode()).hexdigest()[:16]
+
+def code_only(text):
+    """The text with comments, docstrings and string literals blanked out."""
+    out, i, depth, n = [], 0, 0, len(text)
+    while i < n:
+        if text.startswith("/-", i):
+            depth += 1; i += 2; continue
+        if depth and text.startswith("-/", i):
+            depth -= 1; i += 2; continue
+        if depth:
+            i += 1; continue
+        if text.startswith("--", i):
+            while i < n and text[i] != "\n": i += 1
+            continue
+        if text[i] == '"':
+            i += 1
+            while i < n and text[i] != '"': i += 2 if text[i] == "\\" else 1
+            i += 1; out.append('""'); continue
+        out.append(text[i]); i += 1
+    return "".join(out)
+
+def entry_files():
+    return sorted(f for f in os.listdir("Organum") if f.endswith(".lean"))
+
+def shape(path):
+    """Rule 4, from the text: size, imports, forbidden tokens, one public declaration."""
+    stem, text = path[len("Organum/"):-len(".lean")], open(path, encoding="utf-8").read()
+    if "/" in stem: err(f"{path}: entries live directly in Organum/, no folders")
+    if len(text.encode()) > MAX_BYTES: err(f"{path}: over {MAX_BYTES} bytes")
+    code = code_only(text)
+    for tok in FORBIDDEN:
+        if re.search(rf"(?<![\w.']){tok}(?![\w'])", code): err(f"{path}: forbidden `{tok}`")
+    if "@[" in code: err(f"{path}: forbidden `@[` (attributes)")
+    if re.search(r"(?m)^\s*#[a-z]", code): err(f"{path}: forbidden `#` command")
+    for m in re.finditer(r"(?m)^import\s+(\S+)", code):
+        if not m.group(1).startswith("Organum."): err(f"{path}: imports {m.group(1)}; only Organum.* allowed")
+    public = [m.group(3) for m in DECL.finditer(code)
+              if "private" not in (m.group(1) or "") and m.group(2) != "instance"]
+    for name in public:
+        if name not in (stem, stem + "_intake"):
+            err(f"{path}: public declaration `{name}`; only `{stem}` and `{stem}_intake` (make helpers private)")
+
+def entries():
+    mods = ["Organum." + f[:-5] for f in entry_files()]
+    out = subprocess.run(["lake", "env", "lean", "--run", "scripts/Entries.lean", *mods],
+                         capture_output=True, text=True)
+    if out.returncode: sys.exit("Entries.lean failed:\n" + out.stderr + out.stdout)
+    return [json.loads(l) for l in out.stdout.splitlines() if l.strip()]
+
+def changed():
+    """(status, path) for every file the pull request changes."""
+    out = subprocess.run(["git", "diff", "--name-status", "--no-renames", os.environ["BASE_SHA"] + "...HEAD"],
+                         capture_output=True, text=True, check=True).stdout
+    return [tuple(l.split("\t", 1)) for l in out.splitlines()]
+
+def maintainers(base):
+    """Logins in MAINTAINERS as of the base commit, so a PR cannot add itself."""
+    out = subprocess.run(["git", "show", base + ":MAINTAINERS"], capture_output=True, text=True)
+    return set(out.stdout.split())
+
+def check_intake(e, author, today):
+    name, it = e["name"], e.get("intake") or {}
+    try:
+        day = datetime.date.fromisoformat(it.get("entered", ""))
+        if abs((day - today).days) > 1: err(f"{name}: entered {day}, today is {today} (UTC)")
+    except ValueError:
+        err(f"{name}: entered must be an ISO date, got {it.get('entered')!r}")
+    if author != BOT and it.get("submitter") != author:
+        err(f"{name}: submitter {it.get('submitter')!r} must be the PR author {author!r}")
+    route = it.get("route", "")
+    if not (route == "manual" or re.fullmatch(r"(fetch|formaliser):\S+", route)):
+        err(f"{name}: route {route!r} must be manual, fetch:<api> or formaliser:<id>")
+    if author != BOT:
+        if route != "manual": err(f"{name}: only the bot may add {route.split(':')[0]} entries")
+        if e["kind"] == "record" and e.get("warrant") != "Organum.Warrant.asserted":
+            err(f"{name}: a direct PR may add only asserted records")
+    src = it.get("source", "")
+    if src != "none":
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", src):
+            err(f"{name}: source must be none or sha256:<64 hex>, got {src!r}")
+        elif not os.environ.get("LAKE_URL"):
+            print(f"::warning::{name}: LAKE_URL unset, source not checked against the lake")
+        else:   # rule 5
+            url = os.environ["LAKE_URL"].rstrip("/") + "/" + urllib.parse.quote(src)
+            try: urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=30)
+            except Exception as x: err(f"{name}: source {src} not in the lake ({x})")
+
+def check():
+    if not os.path.isfile("Organum/Core.lean"): err("Organum/Core.lean missing")
+    files = ["Organum/" + f for f in entry_files() if f != "Core.lean"]
+    base = os.environ.get("BASE_SHA")
+    added = set(files)
+    bootstrap = base and subprocess.run(["git", "cat-file", "-e", base + ":Organum/Core.lean"],
+                                       stderr=subprocess.DEVNULL).returncode
+    if base and not bootstrap:   # rule 3, append-only (from the first PR that adds Core on)
+        author = os.environ.get("PR_AUTHOR", "")
+        maintainer = author in maintainers(base)
+        added = set()
+        for status, path in changed():
+            if path.startswith("Organum/"):
+                if status != "A": err(f"{path}: merged entries are permanent (status {status}); add a new entry instead")
+                elif path != "Organum/Core.lean": added.add(path)
+            elif not maintainer:
+                err(f"{path}: only entries under Organum/ may be added by a pull request")
+    for path in sorted(added): shape(path)
+    by_name = {}
+    for e in entries():
+        by_name[e["name"]] = e
+        for x in e.get("errors", []): err(f"{e['name']}: {x}")
+    for path in sorted(added):
+        stem = path[len("Organum/"):-len(".lean")]
+        e = by_name.get("Organum." + stem)
+        if not e or "kind" not in e: continue
+        if not re.fullmatch(NAME[e["kind"]], stem) or (e["kind"] == "word" and re.fullmatch(NAME["record"], stem)):
+            err(f"{path}: a {e['kind']} must be named like {NAME[e['kind']]}")
+        if not e.get("doc"): err(f"{path}: the entry needs a docstring")
+        if e["kind"] == "record":
+            want = record_name(open(path, encoding="utf-8").read(), stem)
+            if stem != want: err(f"{path}: record must be named {want}")
+        if e["kind"] == "retraction":
+            target = by_name.get("Organum." + e.get("retracts", ""))
+            if not target or target.get("kind") != "record" or stem != "Retract_" + e["retracts"]:
+                err(f"{path}: a retraction is named Retract_<record> and names an existing record")
+        if base and not bootstrap: check_intake(e, author, datetime.datetime.now(datetime.timezone.utc).date())
+    for x in errors: print("::error::" + x)
+    print(f"{len(by_name)} entries, {len(added)} checked, {len(errors)} errors")
+    sys.exit(1 if errors else 0)
+
+def certificates():
+    """Every claim's certificate; records with a retraction are flagged, not removed."""
+    es = entries()
+    retracted = {"Organum." + e["retracts"]: e["name"] for e in es if e.get("kind") == "retraction"}
+    certs = {e["name"]: {"axioms": e["axioms"], "blocks": e["blocks"],
+                         "retracted": {b: retracted[b] for b in e["blocks"] if b in retracted}}
+             for e in es if e.get("kind") == "claim"}
+    print(json.dumps(certs, indent=2))
+
+if __name__ == "__main__":
+    cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+    if cmd == "check": check()
+    elif cmd == "name": print(record_name(open(sys.argv[2], encoding="utf-8").read(),
+                                          os.path.basename(sys.argv[2])[:-len(".lean")]))
+    elif cmd == "certificates": certificates()
+    else: sys.exit(__doc__)

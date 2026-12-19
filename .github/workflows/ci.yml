@@ -1,0 +1,39 @@
+# The only gate (build spec section 5). Holds no secrets.
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # `lake check` sandboxes the build with bubblewrap, which needs user namespaces.
+      - run: |
+          sudo apt-get install -y -q bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - uses: leanprover/lean-action@v1
+      # Rules 1-2, Lean's own tool: build in a sandbox, replay through the kernel,
+      # fail on any axiom beyond propext, Classical.choice, Quot.sound.
+      - run: lake check
+      # Rules 3-5: append-only, entry shape, names, intake, lake.
+      - run: python3 scripts/check.py check
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          LAKE_URL: ${{ vars.LAKE_URL }}
+      - run: python3 scripts/check.py certificates
+
+  # Checks the checks: planted faults must turn them red.
+  selftest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: leanprover/lean-action@v1
+      - run: test/selftest.sh
