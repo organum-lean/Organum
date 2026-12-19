@@ -23,18 +23,13 @@ run () {  # run EXPECT LABEL [AUTHOR]: commit, build, check against BASE, then u
 
 # 1. one contribution (a record, a word, a claim), then a retraction of its record
 file Toy "/-- Toy: three pass/fail verdicts, a test fixture. -/
-def R0000000000000000 : Block where
-  id := \"toy\"; frame := { name := \"toy\", query := \"none\", asOf := \"$TODAY\" }
-  unit := \"verdict\"; gen := .unknown; sel := .convenience; incl := .unknown
-  warrant := .asserted; tier := .structured
-  intake := $INT
-  obs := [⟨1, 0⟩, ⟨1, 1⟩, ⟨0, 2⟩]
+def R0000000000000000 : Record (List Nat) := { value := [1, 1, 0], intake := $INT }
 
-/-- number of observations in a block. -/
-def ObsCount (b : Block) : Nat := b.obs.length
+/-- number of values in a recorded list. -/
+def size (r : Record (List Nat)) : Nat := r.value.length
 
-/-- the toy block holds three observations. -/
-theorem toy_has_three : ObsCount R0000000000000000 = 3 := by decide
+/-- the toy record holds three values. -/
+theorem toy_has_three : size R0000000000000000 = 3 := by decide
 
 /-- how this file came in. -/
 def Toy_intake : Intake := $INT"
@@ -46,7 +41,7 @@ def RetractToy : Retraction := { record := \"$REC\", reason := \"test fixture\" 
 def RetractToy_intake : Intake := $INT" "import Organum.Toy"
 git add -A; git -c user.name=t -c user.email=t@t commit -qm toy
 if check; then echo "ok   toy contribution passes"; else echo "FAIL toy contribution"; cat /tmp/out; fails=1; fi
-got=$(python3 scripts/check.py certificates | python3 -c 'import json,sys; c=json.load(sys.stdin)["Organum.toy_has_three"]; print(json.dumps(c["blocks"]), bool(c["retracted"]))')
+got=$(python3 scripts/check.py certificates | python3 -c 'import json,sys; c=json.load(sys.stdin)["Organum.toy_has_three"]; print(json.dumps(c["records"]), bool(c["retracted"]))')
 if [ "$got" = "[\"Organum.$REC\"] True" ]; then echo "ok   certificate lists exactly the toy record, flagged retracted"
 else echo "FAIL certificate: $got"; fails=1; fi
 BASE=$(git rev-parse HEAD)   # the toy files are now "merged"
@@ -65,13 +60,14 @@ file Bad "${W/\/-- w. -\//}";                        run fail "declaration witho
 file Bad "${W/def Bad_intake/def Other}";           run fail "no shared intake"
 file Bad "${W/\"$ME\"/\"someone\"}";                run fail "submitter is not the PR author"
 file Bad "${W/\"manual\"/\"fetch:openalex\"}";      run fail "fetch route without the bot"
-file Bad "${W/def Bad :/def ObsCount :}";           run fail "name another file already declares"
+file Bad "${W/def Bad :/def size :}";           run fail "name another file already declares"
 echo "-- x" >> Organum/Toy.lean;                     run fail "edit of a merged file"
 rm Organum/RetractToy.lean;                          run fail "deletion of a merged file"
-sed "s/$REC/R1111111111111111/g; s/Toy_intake/Toy2_intake/; s/ObsCount/ObsCount2/g; s/toy_has_three/toy3/" \
+sed "s/$REC/R1111111111111111/g; s/Toy_intake/Toy2_intake/; s/\\bsize\\b/size2/g; s/toy_has_three/toy3/" \
   Organum/Toy.lean > Organum/Toy2.lean;              run fail "record not named by its hash"
 echo x > scripts/extra.txt;                          run fail "non-entry file from a non-maintainer"
 echo x > scripts/extra.txt;                          run pass "non-entry file from a maintainer" maint
+echo "-- x" >> Organum/Core.lean;                    run fail "Core change from a non-maintainer"
 file Good "${W//Bad/Good}
 /-- a second word in the same file. -/
 def Good2 : Nat := 2";                               run pass "a good file with two words"

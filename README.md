@@ -21,8 +21,10 @@ test/selftest.sh      checks the checks
 ```
 
 No folders, no root import file: `lake build` builds every file in `Organum/`.
-What kind a declaration is comes from its type: a record is a `Block`, a claim is a
-`theorem`, anything else is a word. A paper, for example, is one file: its words, its
+What kind a declaration is comes from its type: a record is a `Record α` (a value
+of any type with its `Intake`), a claim is a `theorem`, anything else is a word.
+Core fixes nothing else: how observations, times, frames or text are represented is up
+to contributors, as ordinary words that anyone can improve on. A paper, for example, is one file: its words, its
 records and its claims, with its text in the lake.
 
 Large sources (papers, tables, images) live in the lake, a store where each object is
@@ -39,18 +41,15 @@ import Organum.Core          -- and any files you use
 namespace Organum
 
 /-- three pass/fail verdicts. -/
-def R0000000000000000 : Block where
-  id := "my-verdicts"; frame := { name := "f", query := "q", asOf := "2026-12-19" }
-  unit := "verdict"; gen := .unknown; sel := .convenience; incl := .unknown
-  warrant := .asserted; tier := .structured
-  intake := { source := "none", entered := "2026-12-19", route := "manual", submitter := "<login>" }
-  obs := [⟨1, 0⟩, ⟨1, 1⟩, ⟨0, 2⟩]
+def R0000000000000000 : Record (List Nat) :=
+  { value := [1, 1, 0],
+    intake := { source := "none", entered := "2026-12-19", route := "manual", submitter := "<login>" } }
 
-/-- number of observations in a block. -/
-def obsCount (b : Block) : Nat := b.obs.length
+/-- number of values in a recorded list. -/
+def size (r : Record (List Nat)) : Nat := r.value.length
 
-/-- the block holds three observations. -/
-theorem my_three : obsCount R0000000000000000 = 3 := by decide
+/-- the record holds three values. -/
+theorem my_three : size R0000000000000000 = 3 := by decide
 
 /-- how this file came in. -/
 def MyName_intake : Intake :=
@@ -67,16 +66,17 @@ end Organum
   deleted; every certificate that uses the record shows the retraction.
 - Names are first come, first served: CI fails if two files declare the same name.
 
-`entered` is the day it merges (UTC), `submitter` your login, `route` `manual`. A
-record added directly by a person has `warrant := .asserted`; fetched and formalised
-records come through the website's bot.
+`entered` is the day it merges (UTC), `submitter` your login, `route` `manual`.
+Fetched and formalised records (`fetch:` and `formaliser:` routes) come through the
+website's bot.
 
 ## Rules (CI, the only gate)
 
 1. Builds with the pinned toolchain, in Lean's sandbox (`lake check`).
 2. Every declaration's axioms are within `propext`, `Classical.choice`, `Quot.sound`.
 3. Append-only: a pull request only adds files under `Organum/`. A better word is a
-   new word plus a bridge theorem. Only logins in `MAINTAINERS` may change other files.
+   new word plus a bridge theorem. Only logins in `MAINTAINERS` may change Core or
+   files outside `Organum/`.
 4. Shape: every declaration has a docstring, the file has its `Intake`, is under
    100 KB, imports only `Organum.*`, and has no code that runs at build time (`#eval`,
    `macro`, `elab`, `set_option`, attributes, `sorry`, `native_decide`, ...): nobody

@@ -9,20 +9,18 @@ read from the kernel's data, not from the text. Prints one JSON line per file,
 then one per declaration the author wrote (instances and what Lean generates,
 such as constructors and projections, are left out):
 
-* `kind`: `record` (its type is a structure with an `intake` field),
+* `kind`: `record` (its type is `Record α` for some `α`),
   `claim` (a theorem), `retraction` (type `Retraction`), else `word`;
 * `axioms`: as `#print axioms` lists them;
-* `blocks`: for a claim, every record it reaches through any chain of
+* `records`: for a claim, every record it reaches through any chain of
   definitions and proofs: its certificate;
-* `intake`, `warrant`: a record's own; `retracts`: a retraction's target;
+* `intake`: a record's own; `retracts`: a retraction's target;
 * `lines`: where the declaration sits in its file;
 * `errors`: anything the kernel data shows is wrong. -/
 
-/-- a record is a constant whose type is a structure with an `intake` field. -/
-def isRecord (env : Environment) (ci : ConstantInfo) : Bool :=
-  match ci.type with
-  | .const s _ => isStructure env s && (getStructureFields env s).contains `intake
-  | _ => false
+/-- a record is a constant of type `Record α`. -/
+def isRecord (ci : ConstantInfo) : Bool :=
+  ci.type.isAppOf `Organum.Record
 
 /-- a declaration the author wrote, as opposed to one Lean generated. -/
 def isAuthored (env : Environment) (n : Name) : MetaM Bool := do
@@ -55,7 +53,7 @@ def intakeJson (i : Expr) : MetaM Json := do
 
 def decl (env : Environment) (mod n : Name) (ci : ConstantInfo) : MetaM Json := do
   let kind :=
-    if isRecord env ci then "record" else match ci with
+    if isRecord ci then "record" else match ci with
     | .thmInfo _ => "claim"
     | _ => if ci.type == mkConst `Organum.Retraction then "retraction" else "word"
   let doc ← findDocString? env n
@@ -67,14 +65,11 @@ def decl (env : Environment) (mod n : Name) (ci : ConstantInfo) : MetaM Json := 
      ("errors", toJson (if doc.isNone then ["needs a docstring"] else []))]
   if kind == "claim" then
     let ((), seen) := (reach env n).run {}
-    let blocks := seen.toList.filter (fun m => (env.find? m).any (isRecord env))
-    fields := fields ++ [("blocks", toJson (blocks.map toString))]
+    let records := seen.toList.filter (fun m => (env.find? m).any isRecord)
+    fields := fields ++ [("records", toJson (records.map toString))]
   if kind == "record" then
-    let s := ci.type.constName!
-    fields := fields ++ [("intake", ← intakeJson (← mkAppM (s ++ `intake) #[mkConst n]))]
-    if (getStructureFields env s).contains `warrant then
-      let w ← whnf (← mkAppM (s ++ `warrant) #[mkConst n])
-      fields := fields ++ [("warrant", toJson w.constName!.toString)]
+    let c ← mkConstWithLevelParams n
+    fields := fields ++ [("intake", ← intakeJson (← mkAppM `Organum.Record.intake #[c]))]
   if kind == "retraction" then
     fields := fields ++
       [("retracts", toJson (← str (← mkAppM `Organum.Retraction.record #[mkConst n])))]
@@ -88,7 +83,7 @@ def contribution (env : Environment) (mod : Name) : MetaM Unit := do
   for n in env.header.moduleData[idx.toNat]!.constNames do
     if n == intake || !(← isAuthored env n) then continue
     let some ci := env.find? n | continue
-    if !isRecord env ci then needsIntake := true
+    if !isRecord ci then needsIntake := true
     decls := decls.push (← decl env mod n ci)
   let it ← match env.find? intake with
     | some _ => intakeJson (mkConst intake)
