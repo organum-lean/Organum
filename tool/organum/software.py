@@ -155,7 +155,9 @@ def lean_run(p, lines, mods):
         out = run(["lake", "env", "lean", str(f)], p.root)
     got = {int(m[1]): json.loads(m[2]) for m in re.finditer(r"@@(\d+) (.*)", out.stdout)}
     if len(got) < len(lines):
-        raise Problem("Lean could not run it:\n" + "\n".join((out.stdout + out.stderr).replace(str(f) + ":", "line ").splitlines()[:12]))
+        said = (out.stdout + out.stderr).replace(str(f) + ":", "line ").splitlines()
+        first = next((i for i, l in enumerate(said) if "error" in l and "@@" not in l), 0)
+        raise Problem("Lean could not run it:\n" + "\n".join("  " + l[:200] for l in said[first:first + 8]))
     return got
 
 

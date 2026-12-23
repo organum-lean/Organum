@@ -13,7 +13,9 @@ license = { text = "Apache-2.0" }
 organum = "organum.cli:main"
 
 [tool.setuptools]
-packages = ["organum"]
+packages = ["organum", "organum.core"]
+include-package-data = false
 
 [tool.setuptools.package-data]
-organum = ["*.lean", "core/*.lean", "core/lakefile.toml", "core/lean-toolchain"]
+organum = ["*.lean"]
+"organum.core" = ["*.lean", "lakefile.toml", "lean-toolchain"]

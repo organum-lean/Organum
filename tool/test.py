@@ -5,6 +5,7 @@ import json, re, subprocess, sys, tempfile
 from pathlib import Path
 
 fails = 0
+sys.stdout.reconfigure(encoding="utf-8")
 
 
 def tool(*args, cwd):
