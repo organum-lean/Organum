@@ -12,7 +12,7 @@ INT="{ source := \"none\", entered := \"$TODAY\", route := \"manual\", submitter
 file () {  # file NAME BODY [IMPORTS]: one contribution file
   printf 'import Organum.Core\n%s\n\nnamespace Organum\n\n%s\n\nend Organum\n' "${3:-}" "$2" > "Organum/$1.lean"; }
 
-check () { lake build -q >/dev/null 2>&1 && BASE_SHA=$BASE PR_AUTHOR=${1:-$ME} python3 scripts/check.py check >/tmp/out 2>&1; }
+check () { python3 scripts/check.py text >/tmp/out 2>&1 && lake build -q >/dev/null 2>&1 && BASE_SHA=$BASE PR_AUTHOR=${1:-$ME} python3 scripts/check.py check >/tmp/out 2>&1; }
 
 run () {  # run EXPECT LABEL [AUTHOR]: commit, build, check against BASE, then undo
   git add -A; git -c user.name=t -c user.email=t@t commit -qm "$2"
@@ -54,6 +54,16 @@ def Bad_intake : Intake := $INT"
 file Bad "${W/:= 1/:= sorry}";                      run fail "sorry"
 file Bad "$W
 #eval 1";                                            run fail "#eval"
+file Bad "$W
+infixl:75 \" +++ \" => Nat.add";                      run fail "infixl"
+file Bad "$W
+/-- s. -/
+def Bad2 : String := include_str \"../MAINTAINERS\""; run fail "include_str"
+file Bad "$W" " import Lean";                       run fail "import on an indented line"
+Q="'\"'"; file Bad "${W/Nat := 1/Char := $Q}";         run fail "quote as a character literal"
+file Bad "${W/Nat := 1/String := r\"a\"}";            run fail "raw string"
+file Bad "${W/Nat := 1/String := s!\"a\"}";           run fail "interpolated string"
+file Bad "${W//Bad/«Bad»}";                          run fail "name in « »"
 file Bad "${W/def Bad :/@[simp] def Bad :}";        run fail "attribute"
 file Bad "$W" "import Lean";                        run fail "import outside Organum"
 file Bad "${W/\/-- w. -\//}";                        run fail "declaration without a docstring"

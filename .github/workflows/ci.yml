@@ -14,14 +14,21 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # Rule 4 first, before anything is built.
+      - run: python3 scripts/check.py text
       # `lake check` sandboxes the build with bubblewrap, which needs user namespaces.
       - run: |
           sudo apt-get install -y -q bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # Installs Lean only; the build is `lake check`, in its sandbox.
       - uses: leanprover/lean-action@v1
+        with:
+          auto-config: false
+          build: false
       # Rules 1-2, Lean's own tool: build in a sandbox, replay through the kernel,
       # fail on any axiom beyond propext, Classical.choice, Quot.sound.
       - run: lake check
+      - run: lake build   # the files Entries.lean reads
       # Rules 3-5: append-only, entry shape, names, intake, lake.
       - run: python3 scripts/check.py check
         env:
@@ -35,5 +42,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - run: python3 scripts/check.py text
       - uses: leanprover/lean-action@v1
+        with:
+          auto-config: false
+          build: false
       - run: test/selftest.sh
