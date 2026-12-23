@@ -79,8 +79,10 @@ website's bot.
    files outside `Organum/`.
 4. Shape: every declaration has a docstring, the file has its `Intake`, is under
    100 KB, imports only `Organum.*`, and has no code that runs at build time (`#eval`,
-   `macro`, `elab`, `set_option`, attributes, `sorry`, `native_decide`, ...): nobody
-   reviews, so building the library must never run a stranger's code.
+   `macro`, `elab`, `set_option`, attributes, `sorry`, `native_decide`, ...) or that the
+   text check does not read (raw or interpolated strings, « » names): nobody
+   reviews, so building the library must never run a stranger's code. This rule is
+   checked before anything is built.
 5. Every `Intake.source` other than `none` exists in the lake.
 
 Pull requests that pass are merged automatically. There are no human reviewers.
@@ -95,7 +97,8 @@ rev = "<tag>"
 ```
 
 Then `import Organum.<Name>` for the entries you use. `python3 scripts/check.py
-certificates` lists, for each claim, its axioms and the records it rests on.
+certificates` lists, for each claim, its axioms, the records it rests on, and the
+definitions and instances outside Core that its statement uses.
 
 ## Licence
 

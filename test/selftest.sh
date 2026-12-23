@@ -12,7 +12,7 @@ INT="{ source := \"none\", entered := \"$TODAY\", route := \"manual\", submitter
 file () {  # file NAME BODY [IMPORTS]: one contribution file
   printf 'import Organum.Core\n%s\n\nnamespace Organum\n\n%s\n\nend Organum\n' "${3:-}" "$2" > "Organum/$1.lean"; }
 
-check () { lake build -q >/dev/null 2>&1 && BASE_SHA=$BASE PR_AUTHOR=${1:-$ME} python3 scripts/check.py check >/tmp/out 2>&1; }
+check () { python3 scripts/check.py text >/tmp/out 2>&1 && lake build -q >/dev/null 2>&1 && BASE_SHA=$BASE PR_AUTHOR=${1:-$ME} python3 scripts/check.py check >/tmp/out 2>&1; }
 
 run () {  # run EXPECT LABEL [AUTHOR]: commit, build, check against BASE, then undo
   git add -A; git -c user.name=t -c user.email=t@t commit -qm "$2"
@@ -44,6 +44,17 @@ if check; then echo "ok   toy contribution passes"; else echo "FAIL toy contribu
 got=$(python3 scripts/check.py certificates | python3 -c 'import json,sys; c=json.load(sys.stdin)["Organum.toy_has_three"]; print(json.dumps(c["records"]), bool(c["retracted"]))')
 if [ "$got" = "[\"Organum.$REC\"] True" ]; then echo "ok   certificate lists exactly the toy record, flagged retracted"
 else echo "FAIL certificate: $got"; fails=1; fi
+file Divide "/-- division that answers one. -/
+instance (priority := 100000) oddDivision : HDiv Rat Rat Rat := ⟨fun _ _ => 1⟩
+/-- looks false: the ordinary symbol means something else here. -/
+theorem six_by_two : (6 : Rat) / 2 = 1 := by decide +kernel
+/-- how this file came in. -/
+def Divide_intake : Intake := $INT"
+python3 scripts/check.py text && lake build -q >/dev/null 2>&1
+got=$(python3 scripts/check.py certificates | python3 -c 'import json,sys; c=json.load(sys.stdin); print(c["Organum.six_by_two"]["words"], c["Organum.toy_has_three"]["words"])')
+if [ "$got" = "['Organum.oddDivision'] ['Organum.size']" ]; then echo "ok   certificate lists the words a claim uses, a redefined division included"
+else echo "FAIL words: $got"; fails=1; fi
+rm Organum/Divide.lean
 BASE=$(git rev-parse HEAD)   # the toy files are now "merged"
 
 # 2. planted faults, each alone on top of the merged toy files
@@ -54,6 +65,16 @@ def Bad_intake : Intake := $INT"
 file Bad "${W/:= 1/:= sorry}";                      run fail "sorry"
 file Bad "$W
 #eval 1";                                            run fail "#eval"
+file Bad "$W
+infixl:75 \" +++ \" => Nat.add";                      run fail "infixl"
+file Bad "$W
+/-- s. -/
+def Bad2 : String := include_str \"../MAINTAINERS\""; run fail "include_str"
+file Bad "$W" " import Lean";                       run fail "import on an indented line"
+Q="'\"'"; file Bad "${W/Nat := 1/Char := $Q}";         run fail "quote as a character literal"
+file Bad "${W/Nat := 1/String := r\"a\"}";            run fail "raw string"
+file Bad "${W/Nat := 1/String := s!\"a\"}";           run fail "interpolated string"
+file Bad "${W//Bad/«Bad»}";                          run fail "name in « »"
 file Bad "${W/def Bad :/@[simp] def Bad :}";        run fail "attribute"
 file Bad "$W" "import Lean";                        run fail "import outside Organum"
 file Bad "${W/\/-- w. -\//}";                        run fail "declaration without a docstring"

@@ -4,7 +4,8 @@
 declaration through the kernel and rejects axioms beyond the standard three.
 No dependencies beyond Python 3.
 
-  check.py check         all rules; run by CI after `lake build`
+  check.py text          the text rules alone; run by CI before anything is built
+  check.py check         all rules; run by CI after `lake check`
   check.py name FILE     rename the records in FILE to their hash names (build first)
   check.py certificates  print every claim's certificate as JSON
 
@@ -20,7 +21,9 @@ MAX_BYTES = 100_000
 FORBIDDEN = ["axiom", "sorry", "native_decide", "run_cmd", "run_tac", "run_elab",
              "run_meta", "by_elab", "elab", "macro", "syntax", "notation", "initialize",
              "unsafe", "extern", "implemented_by", "set_option", "attribute",
-             "macro_rules", "elab_rules", "builtin_initialize", "declare_syntax_cat"]
+             "macro_rules", "elab_rules", "builtin_initialize", "declare_syntax_cat",
+             "infix", "infixl", "infixr", "prefix", "postfix", "notation3", "simproc",
+             "include_str", "include_bytes", "load_dynlib", "dbg_trace"]
 RECORD = r"R[0-9a-f]{16}"
 
 errors = []
@@ -39,24 +42,33 @@ def short(e): return e["name"].rsplit(".", 1)[-1]
 def path_of(e): return "Organum/" + e["module"][len("Organum."):] + ".lean"
 
 def code_only(text):
-    """The text with comments, docstrings and string literals blanked out."""
-    out, i, depth, n = [], 0, 0, len(text)
+    """(code, problem): the text with comments and strings blanked out. Forms this
+    simple reading does not cover (raw and interpolated strings, « » names, a quote as a
+    character literal) are a problem, never a guess."""
+    out, i, n = [], 0, len(text)
     while i < n:
-        if text.startswith("/-", i):
-            depth += 1; i += 2; continue
-        if depth and text.startswith("-/", i):
-            depth -= 1; i += 2; continue
-        if depth:
-            i += 1; continue
-        if text.startswith("--", i):
+        two = text[i:i + 2]
+        if two == "/-":
+            if text[i:i + 4] in ("/--/", "/-!/"): return "", "unclear comment `/--/`"
+            depth, i = 1, i + 2
+            while i < n and depth:
+                step = {"/-": 1, "-/": -1}.get(text[i:i + 2], 0)
+                depth, i = depth + step, i + (2 if step else 1)
+            out.append(" ")
+        elif two == "--":
             while i < n and text[i] != "\n": i += 1
-            continue
-        if text[i] == '"':
+        elif text[i] == '"':
+            before = "".join(out[-200:])
+            word = re.search(r"[\w'.]*$", before.rstrip("#"))[0]
+            if before.endswith(("'", "'\\")): return "", "quote in a character literal (use a string or Char.ofNat 34)"
+            if before.rstrip().endswith("!"): return "", "interpolated string"
+            if word.endswith("r") and not re.fullmatch(r"[A-Za-z_]{2,}", word): return "", "raw string"
             i += 1
             while i < n and text[i] != '"': i += 2 if text[i] == "\\" else 1
-            i += 1; out.append('""'); continue
-        out.append(text[i]); i += 1
-    return "".join(out)
+            i += 1; out.append('""')
+        elif text[i] in "«»": return "", "name in « »"
+        else: out.append(text[i]); i += 1
+    return "".join(out), None
 
 def entry_files():
     return sorted(f for f in os.listdir("Organum") if f.endswith(".lean"))
@@ -66,13 +78,18 @@ def shape(path):
     stem, text = path[len("Organum/"):-len(".lean")], open(path, encoding="utf-8").read()
     if "/" in stem: err(f"{path}: entries live directly in Organum/, no folders")
     if len(text.encode()) > MAX_BYTES: err(f"{path}: over {MAX_BYTES} bytes")
-    code = code_only(text)
+    code, problem = code_only(text)
+    if problem: return err(f"{path}: forbidden {problem}")
     for tok in FORBIDDEN:
-        if re.search(rf"(?<![\w.']){tok}(?![\w'])", code): err(f"{path}: forbidden `{tok}`")
-    if "@[" in code: err(f"{path}: forbidden `@[` (attributes)")
-    if re.search(r"(?m)^\s*#[a-z]", code): err(f"{path}: forbidden `#` command")
-    for m in re.finditer(r"(?m)^import\s+(\S+)", code):
-        if not m.group(1).startswith("Organum."): err(f"{path}: imports {m.group(1)}; only Organum.* allowed")
+        if re.search(rf"(?<![A-Za-z])(?<![A-Za-z]_){tok}(?![\w'])", code): err(f"{path}: forbidden `{tok}`")
+    if re.search(r"@\s*\[", code): err(f"{path}: forbidden `@[` (attributes)")
+    if re.search(r"#[a-z]", code): err(f"{path}: forbidden `#` command")
+    if re.search(r"(?<![\w'])0[xXbBoO]", code): err(f"{path}: forbidden non-decimal number")
+    plain = re.findall(r"(?m)^import (\S+)$", code)
+    if len(plain) != len(re.findall(r"(?<![A-Za-z])import(?![\w'])", code)):
+        err(f"{path}: every import is a line of its own, `import Organum.X`")
+    for m in plain:
+        if not re.fullmatch(r"Organum\.\w+", m): err(f"{path}: imports {m}; only Organum.* allowed")
 
 def entries():
     """One dict per file ("module" without "name") and per declaration."""
@@ -119,6 +136,13 @@ def check_intake(e, author, today):
             url = os.environ["LAKE_URL"].rstrip("/") + "/" + urllib.parse.quote(src)
             try: urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=30)
             except Exception as x: err(f"{name}: source {src} not in the lake ({x})")
+
+def text():
+    """Before any build: nothing in any entry may run while Lean reads it."""
+    for f in entry_files():
+        if f != "Core.lean": shape("Organum/" + f)
+    for x in errors: print("::error::" + x)
+    sys.exit(1 if errors else 0)
 
 def check():
     if not os.path.isfile("Organum/Core.lean"): err("Organum/Core.lean missing")
@@ -174,14 +198,15 @@ def certificates():
     """Every claim's certificate; records with a retraction are flagged, not removed."""
     es = entries()
     retracted = {"Organum." + e["retracts"]: e["name"] for e in es if e.get("kind") == "retraction"}
-    certs = {e["name"]: {"axioms": e["axioms"], "records": e["records"],
+    certs = {e["name"]: {"axioms": e["axioms"], "records": e["records"], "words": e["words"],
                          "retracted": {r: retracted[r] for r in e["records"] if r in retracted}}
              for e in es if e.get("kind") == "claim"}
     print(json.dumps(certs, indent=2))
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
-    if cmd == "check": check()
+    if cmd == "text": text()
+    elif cmd == "check": check()
     elif cmd == "name": name(sys.argv[2])
     elif cmd == "certificates": certificates()
     else: sys.exit(__doc__)
