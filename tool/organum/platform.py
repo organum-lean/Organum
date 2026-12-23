@@ -80,4 +80,4 @@ def describe(s):
     if kind == "record": return f"recorded {a['id']}, from {a['origin']}"
     if kind == "retract": return f"retracted {a['id']}: {a['reason']}"
     if kind == "check": return f"checked {a['files'][:8]}: " + (f"passed, {len(a['claims'])} claims" if a["passed"] else "failed")
-    if kind == "push": return f"pushed {a['files'][:8]}, {a['left']} steps kept private"
+    if kind == "push": return f"pushed {a['files'][:8]}"

@@ -45,10 +45,14 @@ class Project:
         return [json.loads(l) for l in out.stdout.splitlines() if l.startswith("{")]
 
 
+def find_lean():
+    """Lean's installer puts it here; a terminal opened before that does not know."""
+    if not shutil.which("lake"):
+        os.environ["PATH"] += os.pathsep + str(Path(os.environ.get("ELAN_HOME") or Path.home() / ".elan") / "bin")
+
+
 def run(cmd, cwd, **kw):
-    if cmd[0] == "lake" and not shutil.which("lake"):        # Lean's installer puts it here; a terminal opened before does not know
-        home = Path(os.environ.get("ELAN_HOME") or Path.home() / ".elan") / "bin"
-        cmd = [shutil.which("lake", path=str(home)) or "lake", *cmd[1:]]
+    cmd = [shutil.which(cmd[0]) or cmd[0], *cmd[1:]] if cmd[0] == "lake" else cmd
     try:
         return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", **kw)
     except FileNotFoundError:

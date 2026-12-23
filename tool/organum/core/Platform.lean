@@ -8,8 +8,9 @@ The program people use is compiled from these definitions, so the theorems at th
 about what runs. Files, the network, Git and the screen are outside it: the thin layer
 around this file reports what happened there as actions.
 
-Everything a user does is a step, kept in a log on their own machine. A push names the steps
-it makes public, and those become an observation: a `Record` like any other.
+Everything a user does is a step, kept in a log on their own machine. A push publishes
+the files checked, and only the steps the user picks; those become an observation, a `Record` like
+any other. What was not picked stays private and is not mentioned.
 -/
 
 namespace Organum.Platform
@@ -23,9 +24,9 @@ inductive Action where
   /-- check the project as its files stand (`files` is their hash): whether everything held,
       the records it uses, and each claim with the records it rests on. -/
   | check (files : String) (passed : Bool) (records : List String) (claims : List (String × List String))
-  /-- publish the files checked, with the steps of the log at the places in `shown`;
-      `left` says how many steps stay private. -/
-  | push (files : String) (shown : List Nat) (left : Nat)
+  /-- publish the files checked and the records they use, with the steps of the log at the places
+      in `shown`. -/
+  | push (files : String) (records : List String) (shown : List Nat)
   deriving Repr, DecidableEq
 
 /-- an action, with who did it and when. -/
@@ -43,19 +44,25 @@ abbrev Log := List Step
 /-- the places a step makes public: a push's own list, nothing for any other action. -/
 def shownBy (r : Step) : List Nat :=
   match r.did with
-  | .push _ shown _ => shown
+  | .push _ _ shown => shown
   | _ => []
 
 /-- the places of the log that are public. -/
 def published (l : Log) : List Nat := l.flatMap shownBy
 
-/-- the public steps, each with its place in the log. -/
-def publicSteps (l : Log) : List (Nat × Step) :=
-  (List.range l.length).filterMap fun i =>
-    if (published l).contains i then (l[i]?).map fun s => (i, s) else none
+/-- the public steps, in order. -/
+def publicSteps (l : Log) : List Step :=
+  (List.range l.length).filterMap fun i => if (published l).contains i then l[i]? else none
 
 /-- the public steps as an observation. -/
-def observation (l : Log) (i : Intake) : Record (List (Nat × Step)) := ⟨publicSteps l, i⟩
+def observation (l : Log) (i : Intake) : Record (List Step) := ⟨publicSteps l, i⟩
+
+/-- the records published by pushes. -/
+def publishedRecords (l : Log) : List String :=
+  l.flatMap fun r =>
+    match r.did with
+    | .push _ records _ => records
+    | _ => []
 
 /-- the record a step enters. -/
 def entersId (r : Step) : Option String :=
@@ -93,35 +100,25 @@ def standing (l : Log) : List (String × List String) :=
 def flagged (l : Log) : List (String × String) :=
   (standing l).flatMap fun c => (c.2.filter (retracted l).contains).map fun id => (c.1, id)
 
-/-- whether record `id` was entered at a place in `places`. -/
-def entryIn (l : Log) (places : List Nat) (id : String) : Bool :=
-  places.any fun i => (l[i]?.bind entersId) == some id
-
 /-- whether record `id` was retracted at a place in `places`. -/
 def retractionIn (l : Log) (places : List Nat) (id : String) : Bool :=
   places.any fun i => (l[i]?.bind retractsId) == some id
 
-/-- how many steps of the log are not among `places`. -/
-def hidden (l : Log) (places : List Nat) : Nat :=
-  (List.range l.length).countP fun i => !places.contains i
-
 /-! ## What is allowed -/
 
-/-- why a push may not go ahead, if it may not. -/
-def pushRefusal (l : Log) (files : String) (shown : List Nat) (left : Nat) : Option String :=
+/-- why a push may not go ahead, if it may not: what is pushed must be what was checked, and data
+    the user knows to be wrong cannot go out as if it were right. -/
+def pushRefusal (l : Log) (files : String) (records : List String) (shown : List Nat) : Option String :=
   match lastCheck l with
   | none => some "nothing has been checked yet"
-  | some (checked, passed, records, _) =>
+  | some (checked, passed, used, _) =>
     if passed = false then some "the last check did not pass"
     else if checked ≠ files then some "the files changed since the last check"
-    else if shown.contains l.length = false then some "a push is itself a public step"
-    else if shown.any (fun i => decide (l.length < i)) = true then some "a push can only show steps that exist"
-    else if records.all (entryIn l (published l ++ shown)) = false then
-      some "a record it uses would be published without the step that entered it"
-    else if (retracted l).all (fun id => !entryIn l (published l ++ shown) id ||
+    else if records ≠ used then some "the records are not the ones checked"
+    else if shown.any (fun i => decide (l.length ≤ i)) = true then some "a push can only show steps that exist"
+    else if (retracted l).all (fun id => !(publishedRecords l ++ records).contains id ||
         retractionIn l (published l ++ shown) id) = false then
-      some "a published record was retracted, and the retraction would stay hidden"
-    else if left ≠ hidden l (published l ++ shown) then some "the number of steps left out is wrong"
+      some "a published record was retracted, and a reader would not be told"
     else none
 
 /-- why an action is not allowed, if it is not. -/
@@ -132,7 +129,7 @@ def refusal (l : Log) : Action → Option String
     else if (retracted l).contains id then some "already retracted" else none
   | .check _ _ records _ =>
     if records.all (entered l).contains = false then some "it uses data that was not recorded" else none
-  | .push files shown left => pushRefusal l files shown left
+  | .push files records shown => pushRefusal l files records shown
 
 /-- do one thing: it is added to the log, or refused with the reason. -/
 def step (l : Log) (r : Step) : Except String Log :=
@@ -159,17 +156,17 @@ theorem step_keeps {l l' : Log} {r : Step} (h : step l r = .ok l') {i : Nat}
 
 /-- nothing is published without a push. -/
 theorem only_push_publishes {l l' : Log} {r : Step} (h : step l r = .ok l')
-    (hr : ∀ f s n, r.did ≠ .push f s n) : published l' = published l := by
+    (hr : ∀ f rs s, r.did ≠ .push f rs s) : published l' = published l := by
   rw [step_appends h]
   have : shownBy r = [] := by
     unfold shownBy; split
-    · next f s n e => exact absurd e (hr f s n)
+    · next f rs s e => exact absurd e (hr f rs s)
     · rfl
   simp [published, this]
 
 /-- a push publishes the steps it shows and no other. -/
-theorem push_publishes_shown {l l' : Log} {r : Step} {f : String} {s : List Nat} {n : Nat}
-    (h : step l r = .ok l') (hr : r.did = .push f s n) : published l' = published l ++ s := by
+theorem push_publishes_shown {l l' : Log} {r : Step} {f : String} {rs : List String} {s : List Nat}
+    (h : step l r = .ok l') (hr : r.did = .push f rs s) : published l' = published l ++ s := by
   rw [step_appends h]
   simp [published, shownBy, hr]
 
@@ -181,67 +178,54 @@ theorem published_stays {l l' : Log} {r : Step} (h : step l r = .ok l') {i : Nat
   exact .inl hi
 
 /-- what an allowed push satisfies. -/
-theorem push_allowed {l : Log} {f : String} {s : List Nat} {n : Nat} (h : pushRefusal l f s n = none) :
-    ∃ rs cs, lastCheck l = some (f, true, rs, cs) ∧
-      (∀ id ∈ rs, entryIn l (published l ++ s) id = true) ∧
-      (∀ id ∈ retracted l, entryIn l (published l ++ s) id = true →
-        retractionIn l (published l ++ s) id = true) ∧
-      n = hidden l (published l ++ s) := by
+theorem push_allowed {l : Log} {f : String} {rs : List String} {s : List Nat}
+    (h : pushRefusal l f rs s = none) :
+    (∃ cs, lastCheck l = some (f, true, rs, cs)) ∧
+      ∀ id ∈ retracted l, id ∈ publishedRecords l ++ rs → retractionIn l (published l ++ s) id = true := by
   unfold pushRefusal at h
   split at h
   · cases h
-  · next checked passed records claims e =>
+  · next checked passed used claims e =>
     repeat' split at h
     all_goals first | cases h | skip
-    next h1 h2 _ _ h5 h6 h7 =>
-    simp only [Bool.not_eq_false, Decidable.not_not] at h1 h2 h5 h6 h7
-    refine ⟨records, claims, by rw [e, h1, h2], List.all_eq_true.mp h5, ?_, h7⟩
+    next h1 h2 h3 _ h5 =>
+    simp only [Bool.not_eq_false, Decidable.not_not] at h1 h2 h3 h5
+    refine ⟨⟨claims, by rw [e, h1, h2, h3]⟩, ?_⟩
     intro id hid hin
-    have := List.all_eq_true.mp h6 id hid
-    simpa [hin] using this
+    have := List.all_eq_true.mp h5 id hid
+    rcases (Bool.or_eq_true _ _).mp this with hn | hy
+    · rw [List.contains_iff_mem.mpr hin] at hn; cases hn
+    · exact hy
 
 /-- what is pushed is exactly what was last checked, and it passed. -/
-theorem push_was_checked {l l' : Log} {r : Step} {f : String} {s : List Nat} {n : Nat}
-    (h : step l r = .ok l') (hr : r.did = .push f s n) :
-    ∃ rs cs, lastCheck l = some (f, true, rs, cs) := by
+theorem push_was_checked {l l' : Log} {r : Step} {f : String} {rs : List String} {s : List Nat}
+    (h : step l r = .ok l') (hr : r.did = .push f rs s) : ∃ cs, lastCheck l = some (f, true, rs, cs) := by
   unfold step at h
   split at h
-  · next e => rw [hr] at e; obtain ⟨rs, cs, hc, _⟩ := push_allowed e; exact ⟨rs, cs, hc⟩
+  · next e => rw [hr] at e; exact (push_allowed e).1
   · cases h
 
-/-- the published observation holds a step only if some push showed it, and holds it unchanged. -/
-theorem observation_true {l : Log} {k : Intake} {i : Nat} {s : Step}
-    (h : (i, s) ∈ (observation l k).value) : i ∈ published l ∧ l[i]? = some s := by
+/-- a step is in the published observation only if a push picked it, and it is there unchanged. -/
+theorem observation_true {l : Log} {k : Intake} {s : Step} (h : s ∈ (observation l k).value) :
+    ∃ i ∈ published l, l[i]? = some s := by
   simp only [observation, publicSteps, List.mem_filterMap] at h
   obtain ⟨j, _, hj⟩ := h
   split at hj
-  · next hp =>
-    cases hl : l[j]? with
-    | none => simp [hl] at hj
-    | some t =>
-      simp only [hl, Option.map_some, Option.some.injEq, Prod.mk.injEq] at hj
-      obtain ⟨rfl, rfl⟩ := hj
-      exact ⟨by simpa using hp, hl⟩
+  · next hp => exact ⟨j, by simpa using hp, hj⟩
   · cases hj
 
-/-- a push says truly how many steps it keeps private. -/
-theorem push_counts_hidden {l l' : Log} {r : Step} {f : String} {s : List Nat} {n : Nat}
-    (h : step l r = .ok l') (hr : r.did = .push f s n) : n = hidden l (published l') := by
+/-- no record is published as right when the user has said it is wrong: after a push, every published
+    record that had been retracted has its retraction public too. -/
+theorem push_shows_retractions {l l' : Log} {r : Step} {f : String} {rs : List String} {s : List Nat}
+    (h : step l r = .ok l') (hr : r.did = .push f rs s) {id : String} (hid : id ∈ retracted l)
+    (hin : id ∈ publishedRecords l') : retractionIn l (published l') id = true := by
   rw [push_publishes_shown h hr]
+  have hp : publishedRecords l' = publishedRecords l ++ rs := by
+    rw [step_appends h]; simp [publishedRecords, hr]
+  rw [hp] at hin
   unfold step at h
   split at h
-  · next e => rw [hr] at e; obtain ⟨_, _, _, _, _, hn⟩ := push_allowed e; exact hn
-  · cases h
-
-/-- no published record hides its retraction: if a record's entry is public after a push and
-    it was retracted before, the retraction is public too. -/
-theorem push_shows_retractions {l l' : Log} {r : Step} {f : String} {s : List Nat} {n : Nat}
-    (h : step l r = .ok l') (hr : r.did = .push f s n) {id : String} (hid : id ∈ retracted l)
-    (hin : entryIn l (published l') id = true) : retractionIn l (published l') id = true := by
-  rw [push_publishes_shown h hr] at hin ⊢
-  unfold step at h
-  split at h
-  · next e => rw [hr] at e; obtain ⟨_, _, _, _, ht, _⟩ := push_allowed e; exact ht id hid hin
+  · next e => rw [hr] at e; exact (push_allowed e).2 id hid hin
   · cases h
 
 /-- a retraction is never undone by a later step. -/

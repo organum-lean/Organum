@@ -1,6 +1,7 @@
 """Puts a checked project into Organum's own form (one flat file per module, records named by hash) in a
 copy of Organum, and runs Organum's own checks on it there. Nothing leaves the machine."""
-import contextlib, datetime, importlib.util, io, os, re, shutil, stat, sys
+import contextlib, datetime, importlib.util, io, os, re, shutil, stat, subprocess, sys
+from types import SimpleNamespace
 
 from .platform import CORE
 from .project import Problem, build, run, write
@@ -42,7 +43,7 @@ def git(cwd, *a):
 
 def gate(box, *args, **env):
     """Organum's own checker, from the copy of Organum."""
-    out = run([sys.executable, "scripts/check.py", *args], box, env={**os.environ, **env})
+    out = run([sys.executable, "scripts/check.py", *args], box, env={**os.environ, "PYTHONUTF8": "1", **env})
     return [l.removeprefix("::error::") for l in out.stdout.splitlines() if l.startswith("::error::")] or \
         ([out.stderr.strip()] if out.returncode else [])
 
@@ -62,23 +63,24 @@ def prepare(p, steps_lean, number):
     for m, f in mods.items():
         names[f"Organum/{renamed[m]}.lean"] = f.relative_to(p.root).as_posix()
         write(box / "Organum" / f"{renamed[m]}.lean", entry(f.read_text(encoding="utf-8"), renamed[m], renamed, p, day))
-    if not (box / "Organum" / "Platform.lean").is_file():     # the platform's own words, until Organum has them
+    log = f"{p.name}Log{number}"
+    if steps_lean and not (box / "Organum" / "Platform.lean").is_file():     # the platform's own words, until Organum has them
         write(box / "Organum" / "Platform.lean", entry((CORE / "Platform.lean").read_text(encoding="utf-8"), "Platform", {}, p, day))
         names["Organum/Platform.lean"] = "the platform's own rules"
-    log = f"{p.name}Log{number}"
-    write(box / "Organum" / f"{log}.lean", entry(f"""import Organum.Platform
+    if steps_lean: write(box / "Organum" / f"{log}.lean", entry(f"""import Organum.Platform
 
 namespace Organum.{p.name}
 open Organum.Platform
 
-/-- the public steps of the work on {p.name}, each with its place in the full log. -/
-def logUpTo{number} : Record (List (Nat × Step)) :=
-  {{ value := {steps_lean},
+/-- steps of the work on {p.name}, picked by its author. -/
+def logUpTo{number} : Record (List Step) :=
+  {{ value := (
+{steps_lean}),
     intake := {{ source := "none", entered := "{day}", route := "manual", submitter := "{p.submitter}" }} }}
 
 end Organum.{p.name}
 """, log, {}, p, day))
-    names[f"Organum/{log}.lean"] = "the public part of the log"
+    if steps_lean: names[f"Organum/{log}.lean"] = "the steps you picked"
 
     def local(errors):
         out = []
@@ -105,6 +107,7 @@ def name_records(box, names, log):
     os.chdir(box)
     try:
         spec.loader.exec_module(check)
+        check.subprocess = SimpleNamespace(run=lambda *a, **k: subprocess.run(*a, **{**k, "encoding": "utf-8"}))   # Windows
         said = io.StringIO()
         try:
             with contextlib.redirect_stdout(said): es = check.entries()
@@ -121,6 +124,6 @@ def name_records(box, names, log):
                 texts[g] = re.sub(rf"(?<![\w.'])((?:\w+\.)*){old}(?![\w'@])",
                                   lambda m: m[1] + new if not m[1] or e["name"].endswith("." + m[1] + old) else m[0], t)
             for g, t in texts.items(): write(g, t)
-        if given: write(log, texts[log] + "\n/-! The names of the records here:\n\n" + "\n".join(given) + "\n-/\n")
+        if given and log in texts: write(log, texts[log] + "\n/-! The names of the records here:\n\n" + "\n".join(given) + "\n-/\n")
     finally:
         os.chdir(here)

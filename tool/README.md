@@ -1,7 +1,7 @@
 # organum: work locally first
 
 A command-line tool for working on Organum entries on your own machine. You enter data, write
-claims, check everything, and see what a push would publish. First version; sending to Organum is
+claims, check everything, and push once at the end. First version; sending to Organum is
 not open yet, so `organum push` only prepares and checks the files.
 
 ```
@@ -72,16 +72,16 @@ program every command asks is compiled from that file. Proved there:
 * an action adds one step to the log and changes no earlier one;
 * nothing is published without a push, and what is public stays public;
 * a push is of exactly the files last checked, and that check passed;
-* a push states how many steps it keeps private;
-* a public record that was retracted has its retraction public too;
+* a published record that its author retracted has its retraction public too;
 * a retraction reaches every standing claim that rests on the record.
 
 Not proved, and so trusted: the Python around it, which reads files, hashes them, keeps the log in
 `.organum/log.jsonl`, runs Lean and Git, and prints; Lean's compiler; and your disk, since you can edit
 your own log before you push.
 
-The log is private and stays out of Git. `organum push` lists the steps it would make public: by default
-only those a reader needs, plus the number left out. Add others with `--show 3,5` or `--show all`.
+The log is yours. It stays on your machine and out of Git. A push publishes your files and nothing from
+the log, unless you pick steps with `--show 3,5` or `--show all`. The one exception: if you retracted a
+record you publish, readers are told.
 
 ## In CI
 

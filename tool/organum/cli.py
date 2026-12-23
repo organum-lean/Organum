@@ -4,7 +4,7 @@
   organum record [FILE]    enter a data file as a record (no FILE: enter again every file that changed)
   organum retract NAME     say that a record is wrong
   organum check            check data, proofs and software, and list what each claim rests on
-  organum log              what has been done here, and which steps are public
+  organum log              what has been done here (private unless you publish it)
   organum push             put the project in Organum's form and run Organum's own checks on it
 
 Everything stays on your machine; sending to Organum is not open yet.
@@ -14,7 +14,7 @@ from pathlib import Path
 
 from . import records as rec, software
 from .platform import Log, describe, files_hash, fingerprint
-from .project import Problem, Project, build, write
+from .project import Problem, Project, build, find_lean, write
 from .push import prepare
 from .template import template
 
@@ -131,30 +131,28 @@ def push(a):
     log = Log(p)
     n, public = len(log.steps), set(log.ask()["published"])
     acts = [next(iter(s["did"].items())) for s in log.steps]
-    used = next((set(v["records"]) for k, v in reversed(acts) if k == "check"), set())
-    # what the platform's rules need shown: the entry of every record used, and any retraction of a shown record
-    need = {i for i, (k, v) in enumerate(acts) if k == "record" and v["id"] in used}
-    ask = set(range(n)) if a.show == "all" else {int(x) for x in re.findall(r"\d+", a.show or "")}
-    shown = need | ask
-    entered = {acts[i][1]["id"] for i in shown | public if i < n and acts[i][0] == "record"}
-    shown |= {i for i, (k, v) in enumerate(acts) if k == "retract" and v["id"] in entered}
-    shown = sorted((shown - public) | {n})
-    action = {"push": {"files": files_hash(p), "shown": shown, "left": n - len((public | set(shown)) - {n})}}
-    answer = log.ask(action)                              # the platform's answer; nothing is kept
-    print("A push would make these steps public:")
-    for i in shown[:-1]: print(f"  {i:4} {describe(log.steps[i])}")
-    print(f"and say that {action['push']['left']} earlier steps are kept private. Add some with --show 3,5 or --show all.\n")
-    print("Running Organum's own checks on a copy ...", flush=True)
-    box, names, errors = prepare(p, answer["lean"], n)
+    used = next((v["records"] for k, v in reversed(acts) if k == "check"), [])
+    out = {*used, *(i for k, v in acts if k == "push" for i in v["records"])}      # records public after this push
+    told = {i for i, (k, v) in enumerate(acts) if k == "retract" and v["id"] in out}
+    picked = set(range(n)) if a.show == "all" else {int(x) for x in re.findall(r"\d+", a.show or "")}
+    shown = sorted((picked | told) - public)
+    answer = log.ask({"push": {"files": files_hash(p), "records": used, "shown": shown}})      # nothing is kept
+    print("Preparing a push and running Organum's own checks on it ...", flush=True)
+    box, names, errors = prepare(p, answer["lean"] if shown else "", n)
     if errors:
         print(f"✗ Organum would refuse it ({len(errors)} problems):\n" + "\n".join("  " + e for e in errors[:30]))
         return 1
-    print(f"✓ Organum's checks pass. The {len(names)} files are in {box.relative_to(p.root).as_posix()}/Organum.")
-    print("Nothing was sent: contributions to Organum are not open yet.")
+    print(f"✓ Organum's checks pass. A push would publish {len(names)} files:")
+    for f, source in list(names.items())[:12]: print(f"  {source}")
+    if len(names) > 12: print(f"  and {len(names) - 12} more")
+    if shown: print("with these steps of your log:\n" + "\n".join(f"  {i:4} {describe(log.steps[i])}" for i in shown))
+    else: print("and nothing from your log. `organum log` lists its steps; pick any to add with --show 3,5.")
+    print(f"They are in {box.relative_to(p.root).as_posix()}/Organum. Nothing was sent: contributions to Organum are not open yet.")
 
 
 def main():
     for s in (sys.stdout, sys.stderr): s.reconfigure(encoding="utf-8", errors="replace")
+    find_lean()
     ap = argparse.ArgumentParser(prog="organum", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="command", required=True, metavar="COMMAND")
     c = sub.add_parser("new"); c.add_argument("name"); c.add_argument("--submitter", required=True, help="your GitHub login"); c.set_defaults(run=new)
@@ -164,7 +162,7 @@ def main():
     c = sub.add_parser("retract"); c.add_argument("name"); c.add_argument("--reason", required=True); c.set_defaults(run=retract)
     c = sub.add_parser("check"); c.add_argument("--claims", action="store_true", help="list every claim, however many"); c.set_defaults(run=check)
     c = sub.add_parser("log"); c.set_defaults(run=show)
-    c = sub.add_parser("push"); c.add_argument("--show", help="steps to make public besides the ones needed: 3,5 or all"); c.set_defaults(run=push)
+    c = sub.add_parser("push"); c.add_argument("--show", help="steps of your log to publish too: 3,5 or all"); c.set_defaults(run=push)
     a = ap.parse_args()
     try: sys.exit(a.run(a) or 0)
     except Problem as e: print(f"✗ {e}", file=sys.stderr); sys.exit(1)
