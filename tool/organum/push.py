@@ -17,6 +17,7 @@ def flat(p, module):
 def entry(text, name, renamed, p, day):
     """A project file as an Organum entry."""
     text = re.sub(r"(?m)^import (\S+)", lambda m: f"import Organum.{renamed[m[1]]}" if m[1] in renamed else m[0], text)
+    text = re.sub(r"(?m)^(import \S+)[ \t]+(--.*)$", r"\1\n\2", text)      # Organum wants imports bare
     text = re.sub(r'entered := "[\d-]*"', f'entered := "{day}"', text)
     # Organum takes only the route `manual` from a person; where the data came from is kept beside it
     text = re.sub(r'route := "((?:[^"\\]|\\.)*)"', lambda m: m[0] if m[1] == "manual" else

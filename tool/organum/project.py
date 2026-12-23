@@ -1,5 +1,5 @@
 """The local project: its settings (organum.toml), its Lean files, and what Lean says they declare."""
-import json, os, re, subprocess, sys, tomllib
+import json, os, re, shutil, subprocess, tomllib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -46,6 +46,9 @@ class Project:
 
 
 def run(cmd, cwd, **kw):
+    if cmd[0] == "lake" and not shutil.which("lake"):        # Lean's installer puts it here; a terminal opened before does not know
+        home = Path(os.environ.get("ELAN_HOME") or Path.home() / ".elan") / "bin"
+        cmd = [shutil.which("lake", path=str(home)) or "lake", *cmd[1:]]
     try:
         return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", **kw)
     except FileNotFoundError:
