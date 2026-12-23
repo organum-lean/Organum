@@ -14,6 +14,9 @@ such as constructors and projections, are left out):
 * `axioms`: as `#print axioms` lists them;
 * `records`: for a claim, every record it reaches through any chain of
   definitions and proofs: its certificate;
+* `words`: for a claim, every definition and instance outside Core that its statement
+  reaches: what a reader must know to know what it says. An instance can give an
+  ordinary symbol such as `/` another meaning, so instances are listed too;
 * `intake`: a record's own; `retracts`: a retraction's target;
 * `lines`: where the declaration sits in its file;
 * `errors`: anything the kernel data shows is wrong. -/
@@ -66,7 +69,14 @@ def decl (env : Environment) (mod n : Name) (ci : ConstantInfo) : MetaM Json := 
   if kind == "claim" then
     let ((), seen) := (reach env n).run {}
     let records := seen.toList.filter (fun m => (env.find? m).any isRecord)
-    fields := fields ++ [("records", toJson (records.map toString))]
+    let core := env.getModuleIdx? `Organum.Core
+    let ((), said) := (ci.type.getUsedConstants.forM (reach env)).run {}
+    let mut words : List Name := []
+    for m in said.toList do
+      let some mi := env.find? m | continue
+      if env.getModuleIdxFor? m == core || isRecord mi || mi matches .thmInfo _ then continue
+      if isInstanceCore env m || (← isAuthored env m) then words := m :: words
+    fields := fields ++ [("records", toJson (records.map toString)), ("words", toJson (words.reverse.map toString))]
   if kind == "record" then
     let c ← mkConstWithLevelParams n
     fields := fields ++ [("intake", ← intakeJson (← mkAppM `Organum.Record.intake #[c]))]

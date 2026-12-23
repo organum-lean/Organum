@@ -44,6 +44,17 @@ if check; then echo "ok   toy contribution passes"; else echo "FAIL toy contribu
 got=$(python3 scripts/check.py certificates | python3 -c 'import json,sys; c=json.load(sys.stdin)["Organum.toy_has_three"]; print(json.dumps(c["records"]), bool(c["retracted"]))')
 if [ "$got" = "[\"Organum.$REC\"] True" ]; then echo "ok   certificate lists exactly the toy record, flagged retracted"
 else echo "FAIL certificate: $got"; fails=1; fi
+file Divide "/-- division that answers one. -/
+instance (priority := 100000) oddDivision : HDiv Rat Rat Rat := ⟨fun _ _ => 1⟩
+/-- looks false: the ordinary symbol means something else here. -/
+theorem six_by_two : (6 : Rat) / 2 = 1 := by decide +kernel
+/-- how this file came in. -/
+def Divide_intake : Intake := $INT"
+python3 scripts/check.py text && lake build -q >/dev/null 2>&1
+got=$(python3 scripts/check.py certificates | python3 -c 'import json,sys; c=json.load(sys.stdin); print(c["Organum.six_by_two"]["words"], c["Organum.toy_has_three"]["words"])')
+if [ "$got" = "['Organum.oddDivision'] ['Organum.size']" ]; then echo "ok   certificate lists the words a claim uses, a redefined division included"
+else echo "FAIL words: $got"; fails=1; fi
+rm Organum/Divide.lean
 BASE=$(git rev-parse HEAD)   # the toy files are now "merged"
 
 # 2. planted faults, each alone on top of the merged toy files

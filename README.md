@@ -97,7 +97,8 @@ rev = "<tag>"
 ```
 
 Then `import Organum.<Name>` for the entries you use. `python3 scripts/check.py
-certificates` lists, for each claim, its axioms and the records it rests on.
+certificates` lists, for each claim, its axioms, the records it rests on, and the
+definitions and instances outside Core that its statement uses.
 
 ## Licence
 

@@ -198,7 +198,7 @@ def certificates():
     """Every claim's certificate; records with a retraction are flagged, not removed."""
     es = entries()
     retracted = {"Organum." + e["retracts"]: e["name"] for e in es if e.get("kind") == "retraction"}
-    certs = {e["name"]: {"axioms": e["axioms"], "records": e["records"],
+    certs = {e["name"]: {"axioms": e["axioms"], "records": e["records"], "words": e["words"],
                          "retracted": {r: retracted[r] for r in e["records"] if r in retracted}}
              for e in es if e.get("kind") == "claim"}
     print(json.dumps(certs, indent=2))
