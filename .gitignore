@@ -1,4 +1,2 @@
 .lake/
 __pycache__/
-*.egg-info/
-build/

@@ -4,9 +4,8 @@ import Organum.Core
 # Platform
 
 The platform, as Lean: what a user can do, when it is allowed, and what it makes public.
-The program people use is compiled from these definitions, so the theorems at the end are
-about what runs. Files, the network, Git and the screen are outside it: the thin layer
-around this file reports what happened there as actions.
+A tool compiled from these definitions does what the theorems at the end say. Files, the
+network, Git and the screen are outside them: the tool reports what happened there as actions.
 
 Everything a user does is a step, kept in a log on their own machine. A push publishes
 the files checked, and only the steps the user picks; those become an observation, a `Record` like
@@ -265,3 +264,7 @@ theorem replay_same {rs : List (Step)} {l : Log} (h : replay rs = .ok l) : l = r
   simpa using key rs [] l h
 
 end Organum.Platform
+
+/-- how this file came in. -/
+def Organum.Platform_intake : Organum.Intake :=
+  { source := "none", entered := "2026-12-23", route := "manual", submitter := "Daesere" }
