@@ -9,7 +9,7 @@ comes from here. The theorems say what an answer means.
 
 Taken on trust, since Lean can't see it: that what an author declares is true; what the check found; what GitHub's attestation
 says; who owns an entry, who is an admin and which entries rest on which; and that a removed file is really gone. In a repository
-of their own, owners can delete whenever they like. Whoever uses it then sees a missing record.
+of their own, owners can delete whenever they like. What others took in before is signed, so it still counts, and they are told.
 -/
 
 namespace Organum.Platform
@@ -170,6 +170,10 @@ structure Item where
   wrong : Option String
   /-- whether its owner withdrew it: it stays readable, for no new use. -/
   withdrawn : Bool
+  /-- whether Organum blocks where it was published. -/
+  blocked : Bool
+  /-- whether its author's own copy is gone. The signed copies that others have still count. -/
+  gone : Bool
   deriving Repr, DecidableEq
 
 /-- the only reasons to erase an entry. -/
@@ -253,9 +257,16 @@ def Library.remove (l : Library) (who time name : String) (r : Removal) : Except
         items := l.items.filterMap fun j => if j.name = name then r.leaves j else some j
         notices := l.notices ++ [r.notice who time name] }
 
-/-- the records among these that no longer stand: missing, wrong or withdrawn. -/
+/-- whether work may still rest on an entry. That its author's own copy is gone doesn't count against it. -/
+def Item.stands (i : Item) : Bool := i.wrong.isNone && !i.withdrawn && !i.blocked
+
+/-- the records among these that no longer stand: missing, wrong, withdrawn or blocked. -/
 def Library.fallen (l : Library) (records : List String) : List String :=
-  records.filter fun r => !(l.items.any fun i => i.name == r && i.wrong.isNone && !i.withdrawn)
+  records.filter fun r => !(l.items.any fun i => i.name == r && i.stands)
+
+/-- the records among these whose author's own copy is gone, so that a reader can be told. -/
+def Library.goneFrom (l : Library) (records : List String) : List String :=
+  records.filter fun r => l.items.any fun i => i.name == r && i.gone
 
 /-- what a removal that went ahead did. -/
 theorem removed {l l' : Library} {who time name : String} {r : Removal} (h : l.remove who time name r = .ok l') :
@@ -339,15 +350,25 @@ theorem others_unchanged {l l' : Library} {who time name : String} {r : Removal}
     · injection e with e; exact e ▸ hk
   · intro hm; exact ⟨j, hm, by simp [hj]⟩
 
-/-- nothing is shown with a check mark while a record it rests on is missing, wrong or withdrawn. -/
+/-- nothing is shown with a check mark while a record it rests on is missing, wrong, withdrawn or blocked. -/
 theorem shown_means_standing {l : Library} {f : Found} (h : (shown (l.fallen f.records) f).holds = true) :
-    ∀ r ∈ f.records, ∃ i ∈ l.items, i.name = r ∧ i.wrong = none ∧ i.withdrawn = false := by
+    ∀ r ∈ f.records, ∃ i ∈ l.items, i.name = r ∧ i.wrong = none ∧ i.withdrawn = false ∧ i.blocked = false := by
   intro r hr
   have := (holds_means h).2.2 r hr
   simp only [Library.fallen, List.mem_filter, hr, true_and, Bool.not_eq_true', Bool.not_eq_false, List.any_eq_true,
-    Bool.and_eq_true, beq_iff_eq, Option.isNone_iff_eq_none] at this
-  obtain ⟨i, hi, ⟨a, b⟩, c⟩ := this
-  exact ⟨i, hi, a, b, by simpa using c⟩
+    Bool.and_eq_true, beq_iff_eq, Item.stands, Option.isNone_iff_eq_none] at this
+  obtain ⟨i, hi, a, ⟨b, c⟩, d⟩ := this
+  exact ⟨i, hi, a, b, by simpa using c, by simpa using d⟩
+
+/-- an author who deletes their own copy takes no ground from anybody: a record that only that happened to still stands, and a
+    reader is told. -/
+theorem gone_still_stands {l : Library} {i : Item} {records : List String} (hi : i ∈ l.items) (hr : i.name ∈ records)
+    (hs : i.stands = true) (hg : i.gone = true) : i.name ∉ l.fallen records ∧ i.name ∈ l.goneFrom records := by
+  constructor
+  · simp only [Library.fallen, List.mem_filter, not_and, Bool.not_eq_true', Bool.not_eq_false, List.any_eq_true]
+    exact fun _ => ⟨i, hi, by simp [hs]⟩
+  · simp only [Library.goneFrom, List.mem_filter, List.any_eq_true]
+    exact ⟨hr, i, hi, by simp [hg]⟩
 
 end Organum.Platform
 
