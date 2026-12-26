@@ -34,9 +34,15 @@ def isAuthored (env : Environment) (n : Name) : MetaM Bool := do
       isNoConfusion env m || (env.getProjectionFnInfo? m).isSome || isInstanceCore env m
   return !generated n && !(isInstanceCore env n.getPrefix)
 
-/-- every Organum constant reachable from `n` through types and values. -/
+/-- whether `n` comes with Lean itself, so that it can't rest on a record. -/
+def isLeans (env : Environment) (n : Name) : Bool :=
+  match env.getModuleIdxFor? n with
+  | some idx => [`Init, `Std, `Lean, `Lake].contains env.header.moduleNames[idx.toNat]!.getRoot
+  | none => false
+
+/-- every constant reachable from `n` through types and values, whatever its name, leaving out Lean's own. -/
 partial def reach (env : Environment) (n : Name) : StateM NameSet Unit := do
-  if (← get).contains n || !(`Organum).isPrefixOf n then return
+  if (← get).contains n || isLeans env n then return
   modify (·.insert n)
   let some ci := env.find? n | return
   let used := ci.type.getUsedConstants ++

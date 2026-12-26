@@ -171,6 +171,8 @@ def check():
         if "name" not in e:   # the file: its shared Intake
             if base and not bootstrap and e["intake"]: check_intake(dict(e, name=e["module"], kind="file"), author, today)
             continue
+        if not e["name"].startswith("Organum."):
+            err(f"{e['name']}: put every declaration in the namespace Organum")
         if e["kind"] == "record":
             want = record_name(e)
             if short(e) != want: err(f"{e['name']}: a record is named by its hash: {want} (run check.py name)")
