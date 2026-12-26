@@ -191,7 +191,7 @@ def Ground.words : Ground → String
 inductive Removal where
   | mark (why : String)
   | withdraw (why : String)
-  | delete (why : String)
+  | delete
   | erase (why : Ground)
   deriving Repr, DecidableEq
 
@@ -199,7 +199,7 @@ inductive Removal where
 structure Notice where
   who : String
   time : String
-  /-- the entry; left out of an erasure, since a name is made from the content and could confirm a guess. -/
+  /-- the entry; left out when it is gone, since a name is made from the content and could confirm a guess. -/
   item : Option String
   did : String
   why : String
@@ -223,24 +223,24 @@ def Library.refusal (l : Library) (who : String) (i : Item) : Removal → Option
   | .withdraw why =>
     if who ≠ i.owner then some "only its owner may withdraw it"
     else if why.isEmpty = true then some "say why" else none
-  | .delete why =>
+  | .delete =>
     if who ≠ i.owner then some "only its owner may delete it"
     else if l.usedByOthers i = true then some "somebody else's work rests on it: withdraw it, or ask an admin to erase it"
-    else if why.isEmpty = true then some "say why" else none
+    else none
   | .erase _ => if who ∉ l.admins then some "only an admin may erase" else none
 
 /-- the notice that a removal leaves. -/
 def Removal.notice (who time name : String) : Removal → Notice
   | .mark why => ⟨who, time, some name, "marked as wrong", why⟩
   | .withdraw why => ⟨who, time, some name, "withdrawn", why⟩
-  | .delete why => ⟨who, time, some name, "deleted", why⟩
+  | .delete => ⟨who, time, none, "deleted", "its owner took it back"⟩
   | .erase why => ⟨who, time, none, "erased", why.words⟩
 
 /-- what is left of the entry, if anything. -/
 def Removal.leaves (i : Item) : Removal → Option Item
   | .mark why => some { i with wrong := some why }
   | .withdraw _ => some { i with withdrawn := true }
-  | .delete _ | .erase _ => none
+  | .delete | .erase _ => none
 
 /-- take an entry back, or say why not. -/
 def Library.remove (l : Library) (who time name : String) (r : Removal) : Except String Library :=
@@ -284,14 +284,14 @@ theorem by_owner_or_admin {l l' : Library} {who time name : String} {r : Removal
   all_goals first | exact .inl e | exact .inr (by simp_all)
 
 /-- an owner's deletion takes nothing away that somebody else's entry rests on. -/
-theorem delete_spares_others {l l' : Library} {who time name why : String} (h : l.remove who time name (.delete why) = .ok l') :
+theorem delete_spares_others {l l' : Library} {who time name : String} (h : l.remove who time name .delete = .ok l') :
     ∀ j ∈ l.items, name ∈ j.on → j.owner = who := by
   obtain ⟨i, _, hn, ok, _⟩ := removed h
   intro j hj hon
   simp only [Library.refusal] at ok
   repeat' split at ok
   all_goals first | cases ok | skip
-  next h1 h2 _ =>
+  next h1 h2 =>
   have := h2
   simp only [Library.usedByOthers, List.any_eq_true, not_exists, not_and, Bool.and_eq_true, bne_iff_ne, ne_eq] at this
   have := this j hj
@@ -315,6 +315,10 @@ theorem erase_by_admin {l l' : Library} {who time name : String} {g : Ground} (h
     split at hk
     · cases hk
     · injection hk with hk; next hne => exact hne (hk ▸ e)
+
+/-- the notice of something gone doesn't say what it was. -/
+theorem gone_unnamed {who time name : String} {r : Removal} {i : Item} (h : r.leaves i = none) : (r.notice who time name).item = none := by
+  cases r <;> first | rfl | cases h
 
 /-- every removal leaves one notice, and takes none away. -/
 theorem notices_stay {l l' : Library} {who time name : String} {r : Removal} (h : l.remove who time name r = .ok l') :
