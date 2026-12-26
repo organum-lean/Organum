@@ -267,4 +267,4 @@ end Organum.Platform
 
 /-- how this file came in. -/
 def Organum.Platform_intake : Organum.Intake :=
-  { source := "none", entered := "2026-12-23", route := "manual", submitter := "Daesere" }
+  { source := "none", entered := "2026-12-26", route := "manual", submitter := "Daesere" }
