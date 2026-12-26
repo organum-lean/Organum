@@ -55,6 +55,17 @@ got=$(python3 scripts/check.py certificates | python3 -c 'import json,sys; c=jso
 if [ "$got" = "['Organum.oddDivision'] ['Organum.size']" ]; then echo "ok   certificate lists the words a claim uses, a redefined division included"
 else echo "FAIL words: $got"; fails=1; fi
 rm Organum/Divide.lean
+file Steps "/-- the size, by way of a private step. -/
+private def step : Nat := size $REC
+/-- three, by way of that step. -/
+theorem three_by_steps : step = 3 := by decide
+/-- how this file came in. -/
+def Steps_intake : Intake := $INT" "import Organum.Toy"
+python3 scripts/check.py text && lake build -q >/dev/null 2>&1
+got=$(python3 scripts/check.py certificates | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["Organum.three_by_steps"]["records"]))')
+if [ "$got" = "[\"Organum.$REC\"]" ]; then echo "ok   certificate follows every step to the record"
+else echo "FAIL steps: $got"; fails=1; fi
+rm Organum/Steps.lean
 BASE=$(git rev-parse HEAD)   # the toy files are now "merged"
 
 # 2. planted faults, each alone on top of the merged toy files
@@ -76,6 +87,9 @@ file Bad "${W/Nat := 1/String := r\"a\"}";            run fail "raw string"
 file Bad "${W/Nat := 1/String := s!\"a\"}";           run fail "interpolated string"
 file Bad "${W//Bad/«Bad»}";                          run fail "name in « »"
 file Bad "${W/def Bad :/@[simp] def Bad :}";        run fail "attribute"
+file Bad "$W
+/-- outside. -/
+def _root_.outside : Nat := 1";                      run fail "declaration outside the namespace"
 file Bad "$W" "import Lean";                        run fail "import outside Organum"
 file Bad "${W/\/-- w. -\//}";                        run fail "declaration without a docstring"
 file Bad "${W/def Bad_intake/def Other}";           run fail "no shared intake"
