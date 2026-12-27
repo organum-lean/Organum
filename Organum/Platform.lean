@@ -7,7 +7,7 @@ The platform, as Lean: what a user can do, when it is allowed, and what it makes
 A tool compiled from these definitions does what the theorems at the end say. Files, the
 network, Git and the screen are outside them: the tool reports what happened there as actions.
 
-Everything a user does is a step, kept in a log on their own machine. A push publishes
+Everything a user does is a step, kept in a log on their own machine. Publishing shows
 the files checked, and only the steps the user picks; those become an observation, a `Record` like
 any other. What was not picked stays private and is not mentioned.
 -/
@@ -25,7 +25,7 @@ inductive Action where
   | check (files : String) (passed : Bool) (records : List String) (claims : List (String × List String))
   /-- publish the files checked and the records they use, with the steps of the log at the places
       in `shown`. -/
-  | push (files : String) (records : List String) (shown : List Nat)
+  | publish (files : String) (records : List String) (shown : List Nat)
   deriving Repr, DecidableEq
 
 /-- an action, with who did it and when. -/
@@ -40,10 +40,10 @@ abbrev Log := List Step
 
 /-! ## Reading a log -/
 
-/-- the places a step makes public: a push's own list, nothing for any other action. -/
+/-- the places a step makes public: the list given when publishing, nothing for any other action. -/
 def shownBy (r : Step) : List Nat :=
   match r.did with
-  | .push _ _ shown => shown
+  | .publish _ _ shown => shown
   | _ => []
 
 /-- the places of the log that are public. -/
@@ -56,11 +56,11 @@ def publicSteps (l : Log) : List Step :=
 /-- the public steps as an observation. -/
 def observation (l : Log) (i : Intake) : Record (List Step) := ⟨publicSteps l, i⟩
 
-/-- the records published by pushes. -/
+/-- the records published so far. -/
 def publishedRecords (l : Log) : List String :=
   l.flatMap fun r =>
     match r.did with
-    | .push _ records _ => records
+    | .publish _ records _ => records
     | _ => []
 
 /-- the record a step enters. -/
@@ -105,16 +105,16 @@ def retractionIn (l : Log) (places : List Nat) (id : String) : Bool :=
 
 /-! ## What is allowed -/
 
-/-- why a push may not go ahead, if it may not: what is pushed must be what was checked, and data
+/-- why publishing may not go ahead, if it may not: what is published must be what was checked, and data
     the user knows to be wrong cannot go out as if it were right. -/
-def pushRefusal (l : Log) (files : String) (records : List String) (shown : List Nat) : Option String :=
+def publishRefusal (l : Log) (files : String) (records : List String) (shown : List Nat) : Option String :=
   match lastCheck l with
   | none => some "nothing has been checked yet"
   | some (checked, passed, used, _) =>
     if passed = false then some "the last check did not pass"
     else if checked ≠ files then some "the files changed since the last check"
     else if records ≠ used then some "the records are not the ones checked"
-    else if shown.any (fun i => decide (l.length ≤ i)) = true then some "a push can only show steps that exist"
+    else if shown.any (fun i => decide (l.length ≤ i)) = true then some "only steps that exist can be shown"
     else if (retracted l).all (fun id => !(publishedRecords l ++ records).contains id ||
         retractionIn l (published l ++ shown) id) = false then
       some "a published record was retracted, and a reader would not be told"
@@ -128,7 +128,7 @@ def refusal (l : Log) : Action → Option String
     else if (retracted l).contains id then some "already retracted" else none
   | .check _ _ records _ =>
     if records.all (entered l).contains = false then some "it uses data that was not recorded" else none
-  | .push files records shown => pushRefusal l files records shown
+  | .publish files records shown => publishRefusal l files records shown
 
 /-- do one thing: it is added to the log, or refused with the reason. -/
 def step (l : Log) (r : Step) : Except String Log :=
@@ -153,9 +153,9 @@ theorem step_keeps {l l' : Log} {r : Step} (h : step l r = .ok l') {i : Nat}
     (hi : i < l.length) : l'[i]? = l[i]? := by
   rw [step_appends h, List.getElem?_append_left hi]
 
-/-- nothing is published without a push. -/
-theorem only_push_publishes {l l' : Log} {r : Step} (h : step l r = .ok l')
-    (hr : ∀ f rs s, r.did ≠ .push f rs s) : published l' = published l := by
+/-- nothing is published by any other action. -/
+theorem only_publishing_publishes {l l' : Log} {r : Step} (h : step l r = .ok l')
+    (hr : ∀ f rs s, r.did ≠ .publish f rs s) : published l' = published l := by
   rw [step_appends h]
   have : shownBy r = [] := by
     unfold shownBy; split
@@ -163,9 +163,9 @@ theorem only_push_publishes {l l' : Log} {r : Step} (h : step l r = .ok l')
     · rfl
   simp [published, this]
 
-/-- a push publishes the steps it shows and no other. -/
-theorem push_publishes_shown {l l' : Log} {r : Step} {f : String} {rs : List String} {s : List Nat}
-    (h : step l r = .ok l') (hr : r.did = .push f rs s) : published l' = published l ++ s := by
+/-- publishing shows the picked steps and no other. -/
+theorem publish_shows_picked {l l' : Log} {r : Step} {f : String} {rs : List String} {s : List Nat}
+    (h : step l r = .ok l') (hr : r.did = .publish f rs s) : published l' = published l ++ s := by
   rw [step_appends h]
   simp [published, shownBy, hr]
 
@@ -176,12 +176,12 @@ theorem published_stays {l l' : Log} {r : Step} (h : step l r = .ok l') {i : Nat
   simp only [published, List.flatMap_append, List.mem_append]
   exact .inl hi
 
-/-- what an allowed push satisfies. -/
-theorem push_allowed {l : Log} {f : String} {rs : List String} {s : List Nat}
-    (h : pushRefusal l f rs s = none) :
+/-- what holds when publishing is allowed. -/
+theorem publish_allowed {l : Log} {f : String} {rs : List String} {s : List Nat}
+    (h : publishRefusal l f rs s = none) :
     (∃ cs, lastCheck l = some (f, true, rs, cs)) ∧
       ∀ id ∈ retracted l, id ∈ publishedRecords l ++ rs → retractionIn l (published l ++ s) id = true := by
-  unfold pushRefusal at h
+  unfold publishRefusal at h
   split at h
   · cases h
   · next checked passed used claims e =>
@@ -196,15 +196,15 @@ theorem push_allowed {l : Log} {f : String} {rs : List String} {s : List Nat}
     · rw [List.contains_iff_mem.mpr hin] at hn; cases hn
     · exact hy
 
-/-- what is pushed is exactly what was last checked, and it passed. -/
-theorem push_was_checked {l l' : Log} {r : Step} {f : String} {rs : List String} {s : List Nat}
-    (h : step l r = .ok l') (hr : r.did = .push f rs s) : ∃ cs, lastCheck l = some (f, true, rs, cs) := by
+/-- what is published is exactly what was last checked, and it passed. -/
+theorem publish_was_checked {l l' : Log} {r : Step} {f : String} {rs : List String} {s : List Nat}
+    (h : step l r = .ok l') (hr : r.did = .publish f rs s) : ∃ cs, lastCheck l = some (f, true, rs, cs) := by
   unfold step at h
   split at h
-  · next e => rw [hr] at e; exact (push_allowed e).1
+  · next e => rw [hr] at e; exact (publish_allowed e).1
   · cases h
 
-/-- a step is in the published observation only if a push picked it, and it is there unchanged. -/
+/-- a step is in the published observation only if its author picked it, and it is there unchanged. -/
 theorem observation_true {l : Log} {k : Intake} {s : Step} (h : s ∈ (observation l k).value) :
     ∃ i ∈ published l, l[i]? = some s := by
   simp only [observation, publicSteps, List.mem_filterMap] at h
@@ -213,18 +213,18 @@ theorem observation_true {l : Log} {k : Intake} {s : Step} (h : s ∈ (observati
   · next hp => exact ⟨j, by simpa using hp, hj⟩
   · cases hj
 
-/-- no record is published as right when the user has said it is wrong: after a push, every published
+/-- no record is published as right when the user has said it is wrong: after publishing, every published
     record that had been retracted has its retraction public too. -/
-theorem push_shows_retractions {l l' : Log} {r : Step} {f : String} {rs : List String} {s : List Nat}
-    (h : step l r = .ok l') (hr : r.did = .push f rs s) {id : String} (hid : id ∈ retracted l)
+theorem publish_shows_retractions {l l' : Log} {r : Step} {f : String} {rs : List String} {s : List Nat}
+    (h : step l r = .ok l') (hr : r.did = .publish f rs s) {id : String} (hid : id ∈ retracted l)
     (hin : id ∈ publishedRecords l') : retractionIn l (published l') id = true := by
-  rw [push_publishes_shown h hr]
+  rw [publish_shows_picked h hr]
   have hp : publishedRecords l' = publishedRecords l ++ rs := by
     rw [step_appends h]; simp [publishedRecords, hr]
   rw [hp] at hin
   unfold step at h
   split at h
-  · next e => rw [hr] at e; exact (push_allowed e).2 id hid hin
+  · next e => rw [hr] at e; exact (publish_allowed e).2 id hid hin
   · cases h
 
 /-- a retraction is never undone by a later step. -/
