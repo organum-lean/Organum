@@ -26,6 +26,8 @@ structure Declared where
   noIndividuals : Bool
   /-- nothing in it belongs to the closed topics. -/
   noClosedTopics : Bool
+  /-- the AIs that helped to make it; empty if the author says that none did. Nobody can check that. -/
+  ais : List String
   deriving Repr, DecidableEq
 
 /-- a project that somebody wants to publish: what the check found, and what the author declares. -/
@@ -57,6 +59,9 @@ def Declared.refusal (d : Declared) : Option String :=
   else if d.noIndividuals = false then some "the author does not declare that no record is about an individual person"
   else if d.noClosedTopics = false then some "the author does not declare that it stays out of the closed topics"
   else none
+
+/-- naming an AI, or saying that there was none, is never a reason to refuse work. -/
+theorem ai_is_only_a_tag (d : Declared) (l : List String) : ({ d with ais := l } : Declared).refusal = d.refusal := rfl
 
 /-- why a project may not be published, if it may not. -/
 def Publication.refusal (c : Publication) : Option String :=
