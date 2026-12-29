@@ -4,8 +4,9 @@ make the same one. No dependencies beyond Python 3.
   lake env lean --run scripts/Export.lean MODULE ... | python3 scripts/fingerprint.py NAME [WORDS]
 
 How it is made. H is SHA-256 in hex, of a JSON list written without spaces, in UTF-8, with nothing escaped that JSON lets stand.
-1. A name is the list of its parts. In work named after its project, the part after `Organum` is written `~`, so that a project
-   keeps its fingerprints when it is published under a longer name.
+1. A name is the list of its parts. The name of the library that all entries live in, `Organum`, is written `~` where it comes
+   first, and so is the project's own name after it. So a fingerprint stays the same if the library gets another name, or when a
+   project is published under a longer one.
 2. A level: ["zero"], ["succ",H], ["max",H,H], ["imax",H,H] or ["param",name], each hashed.
 3. A term: ["bvar",n], ["sort",H], ["const",name,H...], ["app",H,H], ["lam",H,H], ["pi",H,H], ["let",H,H,H], ["proj",name,n,H],
    ["nat",text] or ["str",text], each hashed; type before value before body. The names of bound variables are left out. Notes for
@@ -20,6 +21,9 @@ How it is made. H is SHA-256 in hex, of a JSON list written without spaces, in U
    the text above it, with each stretch of white space as one space. The limits are null, or a JSON object as it was certified,
    with its keys in order."""
 import hashlib, json, sys
+
+
+ROOT = "Organum"
 
 
 def digest(x): return hashlib.sha256(json.dumps(x, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode()).hexdigest()
@@ -90,12 +94,14 @@ class Data:
                     continue
                 if kind == "quot": continue
                 me, (type_, value) = names[v["name"]], (v["type"], v.get("value"))
-                fact, record = kind in ("thm", "axiom"), heads[type_] == ("Organum", "Record")
+                fact, record = kind in ("thm", "axiom"), heads[type_] == (ROOT, "Record")
                 self.decls[me] = {"record": digest(["record", self.said(me), terms[type_]]) if record else None, "type": reached(type_),
                                   "said": digest(["fact", self.said(me), terms[type_]] if fact else ["def", ["@"] if record else self.said(me), terms[type_], terms[value]]),
                                   "uses": reached(type_) if fact else reached(type_, value)}
 
-    def said(self, name): return ["Organum", "~", *name[2:]] if len(name) > 1 and name[0] == "Organum" and name[1] in self.own else list(name)
+    def said(self, name): 
+        if not name or name[0] != ROOT: return list(name)
+        return ["~", "~", *name[2:]] if len(name) > 1 and name[1] in self.own else ["~", *name[1:]]
 
     def record(self, name, words):
         body = self.body(name)
