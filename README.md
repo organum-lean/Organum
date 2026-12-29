@@ -16,6 +16,7 @@ Organum/Core.lean     the few definitions everything rests on; read it first
 Organum/Standard.lean the rules that every program shares: answers, corrections, keys
 Organum/Principles.lean  the five principles behind them, and what is proved from them
 Organum/Platform*.lean   the rules of our own tool
+                      (maintainers change these files of rules; they aren't entries)
 Organum/<Name>.lean   one contribution per file: any number of words, records
                       and claims, sharing one Intake
 scripts/check.py      the checks Lean does not do itself

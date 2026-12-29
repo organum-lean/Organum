@@ -111,6 +111,11 @@ sed "s/$REC/R11111111111111111111111111111111/g; s/Toy_intake/Toy2_intake/; s/\\
 echo x > scripts/extra.txt;                          run fail "non-entry file from a non-maintainer"
 echo x > scripts/extra.txt;                          run pass "non-entry file from a maintainer" maint
 echo "-- x" >> Organum/Core.lean;                    run fail "Core change from a non-maintainer"
+echo "-- x" >> Organum/Standard.lean;                run fail "change of the rules from a non-maintainer"
+echo "-- x" >> Organum/Standard.lean;                run pass "change of the rules from a maintainer" maint
+file PlatformBad "${W//Bad/PlatformBad}";            run fail "new rules from a non-maintainer"
+S="${W//Bad/PlatformBad}"
+file PlatformBad "${S/:= 1/:= sorry}";                run fail "unfinished rules, also from a maintainer" maint
 file Good "${W//Bad/Good}
 /-- a second word in the same file. -/
 def Good2 : Nat := 2";                               run pass "a good file with two words"

@@ -29,6 +29,8 @@ FORBIDDEN = ["axiom", "sorry", "native_decide", "run_cmd", "run_tac", "run_elab"
 RECORD = r"R[0-9a-f]{32}"
 WAYS = r"manual|(fetch|formaliser|run|program|instrument|person|paper):\s?\S.*"      # as in Organum/Standard.lean
 
+RULES = r"Organum/(Core|Standard|Principles|Platform\w*)\.lean"      # the rules themselves. They aren't entries: maintainers change them, and all else is checked alike
+
 errors = []
 def err(msg): errors.append(msg)
 
@@ -174,8 +176,9 @@ def check():
         maintainer = author in maintainers(base)
         added = set()
         for status, path in changed():
-            if path == "Organum/Core.lean" or not path.startswith("Organum/"):
+            if re.fullmatch(RULES, path) or not path.startswith("Organum/"):
                 if not maintainer: err(f"{path}: only maintainers (MAINTAINERS) may change files other than entries")
+                if path != "Organum/Core.lean" and path.startswith("Organum/") and status != "D": added.add(path)
             elif status != "A": err(f"{path}: merged entries are permanent (status {status}); add a new entry instead")
             else: added.add(path)
     for path in sorted(added): shape(path)
@@ -187,7 +190,7 @@ def check():
     for e in es:
         if path_of(e) not in added: continue
         if "name" not in e:   # the file: its shared Intake
-            if base and not bootstrap and e["intake"]: check_intake(dict(e, name=e["module"], kind="file"), author, today)
+            if base and not bootstrap and e["intake"] and not re.fullmatch(RULES, path_of(e)): check_intake(dict(e, name=e["module"], kind="file"), author, today)
             continue
         if not e["name"].startswith("Organum."):
             err(f"{e['name']}: put every declaration in the namespace Organum")
