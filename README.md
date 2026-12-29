@@ -13,6 +13,9 @@ is like the frame, what holds of the frame holds of the case.
 
 ```
 Organum/Core.lean     the few definitions everything rests on; read it first
+Organum/Standard.lean the rules that every program shares: answers, corrections, keys
+Organum/Principles.lean  the five principles behind them, and what is proved from them
+Organum/Platform*.lean   the rules of our own tool
 Organum/<Name>.lean   one contribution per file: any number of words, records
                       and claims, sharing one Intake
 scripts/check.py      the checks Lean does not do itself
@@ -88,7 +91,9 @@ website's bot.
    checked before anything is built.
 5. Every `Intake.source` other than `none` exists in the lake.
 
-Pull requests that pass are merged automatically. There are no human reviewers.
+This library takes no entries from others yet. People publish in repositories of their own, with
+[organum-tool](https://github.com/organum-lean/organum-tool), where a maker is known by a key. The check here still goes by
+GitHub logins, and that changes to keys before the library opens.
 
 ## Use it
 
