@@ -99,7 +99,7 @@ class Data:
                                   "said": digest(["fact", self.said(me), terms[type_]] if fact else ["def", ["@"] if record else self.said(me), terms[type_], terms[value]]),
                                   "uses": reached(type_) if fact else reached(type_, value)}
 
-    def said(self, name): 
+    def said(self, name):
         if not name or name[0] != ROOT: return list(name)
         return ["~", "~", *name[2:]] if len(name) > 1 and name[1] in self.own else ["~", *name[1:]]
 
