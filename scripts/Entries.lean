@@ -17,8 +17,9 @@ such as constructors and projections, are left out):
 * `words`: for a claim, every definition and instance outside Core that its statement
   reaches: what a reader must know to know what it says. An instance can give an
   ordinary symbol such as `/` another meaning, so instances are listed too;
-* `intake`: a record's own; `retracts`: a retraction's target;
-* `lines`: where the declaration sits in its file;
+* `intake`: a record's own; `retracts`: a retraction's target, with its `reason`, `who`, `day` and
+  `replacement` (empty if there is none);
+* `lines`: where the declaration sits in its file; `doc`: the words above it;
 * `errors`: anything the kernel data shows is wrong. -/
 
 /-- a record is a constant of type `Record α`. -/
@@ -70,7 +71,7 @@ def decl (env : Environment) (mod n : Name) (ci : ConstantInfo) : MetaM Json := 
     | some r => [r.range.pos.line, r.range.endPos.line] | none => []
   let mut fields : List (String × Json) :=
     [("name", toJson n.toString), ("module", toJson mod.toString), ("kind", toJson kind),
-     ("axioms", toJson ((← collectAxioms n).toList.map toString)), ("lines", toJson lines),
+     ("axioms", toJson ((← collectAxioms n).toList.map toString)), ("lines", toJson lines), ("doc", toJson (doc.getD "")),
      ("errors", toJson (if doc.isNone then ["needs a docstring"] else []))]
   if kind == "claim" then
     let ((), seen) := (reach env n).run {}
@@ -88,7 +89,11 @@ def decl (env : Environment) (mod n : Name) (ci : ConstantInfo) : MetaM Json := 
     fields := fields ++ [("intake", ← intakeJson (← mkAppM `Organum.Record.intake #[c]))]
   if kind == "retraction" then
     fields := fields ++
-      [("retracts", toJson (← str (← mkAppM `Organum.Retraction.record #[mkConst n])))]
+      [("retracts", toJson (← str (← mkAppM `Organum.Retraction.record #[mkConst n]))),
+       ("reason", toJson (← str (← mkAppM `Organum.Retraction.reason #[mkConst n]))),
+       ("who", toJson (← str (← mkAppM `Organum.Retraction.who #[mkConst n]))),
+       ("day", toJson (← str (← mkAppM `Organum.Retraction.day #[mkConst n]))),
+       ("replacement", toJson (← str (← mkAppM ``Option.getD #[← mkAppM `Organum.Retraction.replacement #[mkConst n], mkStrLit ""])))]
   return Json.mkObj fields
 
 def contribution (env : Environment) (mod : Name) : MetaM Unit := do

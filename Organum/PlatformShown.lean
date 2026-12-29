@@ -33,6 +33,8 @@ structure Found where
   score : Bool
   /-- whether it has figures typed in and rests on no record. -/
   typed : Bool
+  /-- whether a record it rests on is what a program gave. -/
+  ran : Bool
   deriving Repr, DecidableEq
 
 /-- what a reader is told. -/
@@ -74,6 +76,13 @@ def Shown.words : Shown → String
   | .outOfDate => "Not checked since the files changed"
   | .missing => "No such statement here"
 
+/-- how a reader is told that a program's word is part of it. -/
+def fromRun : String := ". It rests on a recorded run: Lean didn't check what the program did"
+
+/-- all that a reader is told about a statement. -/
+def told (retracted : List String) (f : Found) : String :=
+  (shown retracted f).words ++ if (shown retracted f).holds = true ∧ f.ran = true then fromRun else ""
+
 /-- who said that a challenge asks for what was meant. -/
 inductive Asked where
   | person
@@ -112,6 +121,10 @@ theorem score_not_proved {rs : List String} {f : Found} (h : f.score = true) : s
   unfold shown
   repeat' split
   all_goals first | decide | contradiction
+
+/-- nothing that rests on a program's run is shown with a check mark without saying so. -/
+theorem run_told {rs : List String} {f : Found} (h : f.ran = true) (k : (shown rs f).holds = true) : told rs f = (shown rs f).words ++ fromRun := by
+  simp [told, h, k]
 
 /-- a name that doesn't exist is told as such, whatever else is said of it. -/
 theorem absent_missing {rs : List String} {f : Found} (h : f.verdict = .absent) : shown rs f = .missing := by

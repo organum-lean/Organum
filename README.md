@@ -58,15 +58,18 @@ def MyName_intake : Intake :=
 end Organum
 ```
 
-- **Records** are named by their hash: write each with any placeholder `R` + 16 hex
+- **Records** are named by their hash: write each with any placeholder `R` + 32 hex
   digits, run `lake build` then `python3 scripts/check.py name Organum/<Name>.lean`,
-  which renames them throughout the file. The hash covers the record's declaration,
-  docstring included, so the name says exactly what was recorded.
-- **Retraction**: a declaration of type `Retraction` naming a record. Nothing is
+  which renames them throughout the file. The hash covers the record's words, its value,
+  how it came in and the types it uses, as `scripts/fingerprint.py` says, so the name
+  says exactly what was recorded.
+- **Retraction**: a declaration of type `Retraction` naming a record, with the reason, who
+  says so and when, and the record that replaces it, if there is one. Nothing is
   deleted; every certificate that uses the record shows the retraction.
 - Names are first come, first served: CI fails if two files declare the same name.
 
-`entered` is the day it merges (UTC), `submitter` your login, `route` `manual`.
+`entered` is the day it is entered (UTC), `submitter` your login here, `route` `manual` or
+another way in that `Organum/Standard.lean` lists.
 Fetched and formalised records (`fetch:` and `formaliser:` routes) come through the
 website's bot.
 

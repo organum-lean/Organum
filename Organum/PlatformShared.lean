@@ -1,11 +1,13 @@
 import Organum.PlatformShown
+import Organum.Standard
 
 /-!
 # Shared
 
 What Organum decides about work that people share: when a project may be published, when somebody else's may be used, who may
 take something back, and what then happens to what rests on it. The tool and the check on GitHub bring the facts; every answer
-comes from here. The theorems say what an answer means.
+comes from here. The theorems say what an answer means. What holds for every program, wherever work is kept, is in `Standard`; this file adds
+what our own tool and its first home, GitHub, need.
 
 Taken on trust, since Lean can't see it: that what an author declares is true; what the check found; what GitHub's attestation
 says; who owns an entry, who is an admin and which entries rest on which; and that a removed file is really gone. In a repository
@@ -13,6 +15,8 @@ of their own, owners can delete whenever they like. What others took in before i
 -/
 
 namespace Organum.Platform
+
+open Standard
 
 /-! ## Publish -/
 
@@ -32,8 +36,8 @@ structure Declared where
 
 /-- a project that somebody wants to publish: what the check found, and what the author declares. -/
 structure Publication where
-  /-- the author's number. -/
-  number : String
+  /-- the author's tag. -/
+  tag : String
   /-- everything the check found wrong. -/
   errors : List String
   /-- what each of its declarations rests on. -/
@@ -42,15 +46,6 @@ structure Publication where
   intakes : List Intake
   /-- the author's declarations, if they were made. -/
   declared : Option Declared
-
-/-- the axioms of Lean itself, the only ones allowed. -/
-def leansAxioms : List String := ["propext", "Classical.choice", "Quot.sound"]
-
-/-- whether a declaration rests on no axiom but Lean's own. -/
-def proved (k : Certificate) : Bool := k.axioms.all leansAxioms.contains
-
-/-- whether a record leaves nothing blank about how it came in. -/
-def complete (i : Intake) : Bool := [i.source, i.entered, i.route, i.submitter].all (!·.isEmpty)
 
 /-- why something is not accepted from an author, if it is not. -/
 def Declared.refusal (d : Declared) : Option String :=
@@ -66,18 +61,18 @@ theorem ai_is_only_a_tag (d : Declared) (l : List String) : ({ d with ais := l }
 /-- why a project may not be published, if it may not. -/
 def Publication.refusal (c : Publication) : Option String :=
   if c.errors ≠ [] then some ("the check found something wrong: " ++ "; ".intercalate c.errors)
-  else if ¬ ∀ k ∈ c.certificates, proved k = true then some "a proof assumes something that is not proved"
-  else if ¬ ∀ i ∈ c.intakes, complete i = true then some "a record does not say how it came in"
-  else if ¬ ∀ i ∈ c.intakes, i.submitter = c.number then some "a record carries somebody else's number"
+  else if ¬ ∀ k ∈ c.certificates, assumesOnly leansAxioms k = true then some "a proof assumes something that is not proved"
+  else if ¬ ∀ i ∈ c.intakes, complete i = true then some "a record does not say how it came in, or not in a way that Organum knows"
+  else if ¬ ∀ i ∈ c.intakes, i.submitter = c.tag then some "a record carries somebody else's tag"
   else match c.declared with
     | none => some "the author has not made the declarations"
     | some d => d.refusal
 
 /-- a project may be published exactly when the check found nothing wrong, no proof has an axiom but Lean's own, every record
-    says how it came in and carries its author's number, and the author made every declaration. -/
+    says how it came in and carries its author's tag, and the author made every declaration. -/
 theorem published_means (c : Publication) : c.refusal = none ↔
-    c.errors = [] ∧ (∀ k ∈ c.certificates, proved k = true) ∧
-    (∀ i ∈ c.intakes, complete i = true ∧ i.submitter = c.number) ∧
+    c.errors = [] ∧ (∀ k ∈ c.certificates, assumesOnly leansAxioms k = true) ∧
+    (∀ i ∈ c.intakes, complete i = true ∧ i.submitter = c.tag) ∧
     ∃ d, c.declared = some d ∧ d.licence.isEmpty = false ∧
       d.mayShare = true ∧ d.noIndividuals = true ∧ d.noClosedTopics = true := by
   unfold Publication.refusal Declared.refusal
@@ -98,16 +93,21 @@ structure Attestation where
   digest : String
   /-- the number of the repository it ran in. -/
   repository : String
-  /-- the number of the account that owns the repository. -/
-  account : String
+  /-- when it was signed. -/
+  time : String
   deriving Repr, DecidableEq
 
 /-- a published file that somebody wants to use. -/
 structure Offer where
-  /-- the Organum number its records carry. -/
-  number : String
+  /-- the tag its records carry. -/
+  tag : String
   /-- its fingerprint as it was received. -/
   digest : String
+  /-- whether the last of its keys signed this very file, its first key gives the tag, and each other key was announced by the
+      one before it or by the spare key. -/
+  signed : Bool
+  /-- the keys it names for its maker, the first one first. -/
+  keys : List Key
   /-- what is signed about it, if a valid signature came with it. -/
   attestation : Option Attestation
   deriving Repr, DecidableEq
@@ -118,9 +118,9 @@ structure Policy where
   checks : List String
   /-- the repositories that Organum blocks; nothing if the list could not be read. -/
   blocked : Option (List String)
-  /-- the account behind each number that was used before. -/
-  accounts : List (String × String)
-  /-- the numbers whose work the person uses. -/
+  /-- the keys known for each tag that was used before. -/
+  keys : List (String × List Key)
+  /-- the tags of the people whose work the person uses. -/
   allowed : List String
   deriving Repr, DecidableEq
 
@@ -135,20 +135,21 @@ def Policy.doubt (p : Policy) (o : Offer) : Option String :=
     if a.check ∉ p.checks then some "it was signed by another check than Organum's own"
     else if a.computer ≠ githubs then some "its check did not run on GitHub's own computers"
     else if a.digest ≠ o.digest then some "it is not the file that was checked"
-    else if ∃ x ∈ p.accounts, x.1 = o.number ∧ x.2 ≠ a.account then some "its number belongs to another account here"
+    else if o.signed = false then some "its maker's signature is missing or not valid"
+    else if ∃ x ∈ p.keys, x.1 = o.tag ∧ fits x.2 o.keys a.time = false then some "it is signed with another key than the one known here for its maker"
     else match blocked with
       | none => some "the blocklist could not be read, so nothing new is taken in"
       | some l => if a.repository ∈ l then some "Organum blocks this repository" else none
 
 /-- why a file may not be used in this person's work, if it may not. -/
 def Policy.refusal (p : Policy) (o : Offer) : Option String :=
-  (p.doubt o).or (if o.number ∈ p.allowed then none else some "you have not allowed work with this number yet")
+  (p.doubt o).or (if o.tag ∈ p.allowed then none else some "you have not allowed work by this maker yet")
 
 /-- what is used was allowed by the person, and is the very file that Organum's own check passed on GitHub's computers, from a
-    repository that isn't blocked and the account that its number always stood for. -/
-theorem used_means {p : Policy} {o : Offer} (h : p.refusal o = none) : o.number ∈ p.allowed ∧
+    repository that isn't blocked, signed by its maker with a key that fits those known for the maker's tag. -/
+theorem used_means {p : Policy} {o : Offer} (h : p.refusal o = none) : o.tag ∈ p.allowed ∧
     ∃ a, o.attestation = some a ∧ a.check ∈ p.checks ∧ a.computer = githubs ∧ a.digest = o.digest ∧
-      (∀ c, (o.number, c) ∈ p.accounts → c = a.account) ∧ ∃ l, p.blocked = some l ∧ a.repository ∉ l := by
+      o.signed = true ∧ (∀ l, (o.tag, l) ∈ p.keys → fits l o.keys a.time = true) ∧ ∃ l, p.blocked = some l ∧ a.repository ∉ l := by
   rw [Policy.refusal, Option.or_eq_none_iff] at h
   obtain ⟨h, g⟩ := h
   refine ⟨by simpa using g, ?_⟩
@@ -158,16 +159,16 @@ theorem used_means {p : Policy} {o : Offer} (h : p.refusal o = none) : o.number 
   · next a e =>
     repeat' split at h
     all_goals first | cases h | skip
-    next h1 h2 h3 h4 _ l hl hb =>
-    refine ⟨a, e, by simpa using h1, by simpa using h2, by simpa using h3, fun c hc => ?_, l, hl, hb⟩
-    exact Decidable.not_not.mp fun hn => h4 ⟨_, hc, rfl, hn⟩
+    next h1 h2 h3 hs h4 _ l hl hb =>
+    refine ⟨a, e, by simpa using h1, by simpa using h2, by simpa using h3, by simpa using hs, fun c hc => ?_, l, hl, hb⟩
+    exact Bool.not_eq_false _ ▸ fun hn => h4 ⟨_, hc, rfl, hn⟩
 
 /-! ## Take back -/
 
 /-- an entry that people share. -/
 structure Item where
   name : String
-  /-- the number of who entered it. -/
+  /-- the tag of who entered it. -/
   owner : String
   /-- every record it rests on, by whatever way. -/
   on : List String
