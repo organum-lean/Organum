@@ -13,7 +13,7 @@ such as constructors and projections, are left out):
   `claim` (a theorem), `retraction` (type `Retraction`), else `word`;
 * `axioms`: as `#print axioms` lists them;
 * `records`: for a claim, every record it reaches through any chain of
-  definitions and proofs: its certificate;
+  definitions and proofs, and whatever makes one on the way that nobody entered: its certificate;
 * `words`: for a claim, every definition and instance outside Core that its statement
   reaches: what a reader must know to know what it says. An instance can give an
   ordinary symbol such as `/` another meaning, so instances are listed too;
@@ -22,9 +22,34 @@ such as constructors and projections, are left out):
 * `lines`: where the declaration sits in its file; `doc`: the words above it;
 * `errors`: anything the kernel data shows is wrong. -/
 
-/-- a record is a constant of type `Record α`. -/
-def isRecord (ci : ConstantInfo) : Bool :=
-  ci.type.isAppOf `Organum.Record
+/-- a record is a value whose type comes down to `Record α`, under whatever name that type goes. -/
+def isRecord (env : Environment) (ci : ConstantInfo) : Bool :=
+  !(ci matches .thmInfo _) && (ci.type.isAppOf `Organum.Record ||
+    match Kernel.whnf env {} ci.type with | .ok t => t.isAppOf `Organum.Record | .error _ => false)
+
+/-- the records written out inside an expression. -/
+partial def writtenOut (e : Expr) : StateM (Std.HashSet Expr × Array Expr) Unit := do
+  if (← get).1.contains e then return
+  modify fun (s, o) => (s.insert e, o)
+  match e with
+  | .app .. =>
+    if e.getAppFn.isConstOf `Organum.Record.mk then modify fun (s, o) => (s, o.push e) else writtenOut e.getAppFn
+    for a in e.getAppArgs do writtenOut a
+  | .const `Organum.Record.mk _ => modify fun (s, o) => (s, o.push e)
+  | .lam _ t b _ | .forallE _ t b _ => writtenOut t; writtenOut b
+  | .letE _ t v b _ => writtenOut t; writtenOut v; writtenOut b
+  | .mdata _ e | .proj _ _ e => writtenOut e
+  | _ => return
+
+/-- of all that is behind a declaration, what makes a record without being one: nobody entered that. Writing out a record that is there
+    too, as Lean does in some proofs, makes nothing new. What comes with Organum's own `Core` is left out, by the file it is in. -/
+def makesRecord (env : Environment) (behind : List Name) : List Name :=
+  let there := behind.filterMap fun n => (env.find? n).bind fun c => if isRecord env c then c.value? (allowOpaque := true) else none
+  behind.filter fun n => env.getModuleIdxFor? n != env.getModuleIdx? `Organum.Core && match env.find? n with
+    | some c => !isRecord env c && match c.value? (allowOpaque := true) with
+      | some v => v.getUsedConstants.contains `Organum.Record.mk && ((writtenOut v).run ({}, #[])).2.2.any (!there.contains ·)
+      | none => false
+    | none => false
 
 /-- a declaration the author wrote, as opposed to one Lean generated. -/
 def isAuthored (env : Environment) (n : Name) : MetaM Bool := do
@@ -47,7 +72,8 @@ partial def reach (env : Environment) (n : Name) : StateM NameSet Unit := do
   modify (·.insert n)
   let some ci := env.find? n | return
   let used := ci.type.getUsedConstants ++
-    ((ci.value? (allowOpaque := true)).map Expr.getUsedConstants |>.getD #[])
+    ((ci.value? (allowOpaque := true)).map Expr.getUsedConstants |>.getD #[]) ++
+    (match ci with | .inductInfo i => i.ctors.toArray | _ => #[])
   for m in used do reach env m
 
 /-- the string a term reduces to, if it reduces to a literal. -/
@@ -63,7 +89,7 @@ def intakeJson (i : Expr) : MetaM Json := do
 
 def decl (env : Environment) (mod n : Name) (ci : ConstantInfo) : MetaM Json := do
   let kind :=
-    if isRecord ci then "record" else match ci with
+    if isRecord env ci then "record" else match ci with
     | .thmInfo _ => "claim"
     | _ => if ci.type == mkConst `Organum.Retraction then "retraction" else "word"
   let doc ← findDocString? env n
@@ -75,13 +101,13 @@ def decl (env : Environment) (mod n : Name) (ci : ConstantInfo) : MetaM Json := 
      ("errors", toJson (if doc.isNone then ["needs a docstring"] else []))]
   if kind == "claim" then
     let ((), seen) := (reach env n).run {}
-    let records := seen.toList.filter (fun m => (env.find? m).any isRecord)
+    let records := seen.toList.filter (fun m => (env.find? m).any (isRecord env)) ++ makesRecord env seen.toList
     let core := env.getModuleIdx? `Organum.Core
     let ((), said) := (ci.type.getUsedConstants.forM (reach env)).run {}
     let mut words : List Name := []
     for m in said.toList do
       let some mi := env.find? m | continue
-      if env.getModuleIdxFor? m == core || isRecord mi || mi matches .thmInfo _ then continue
+      if env.getModuleIdxFor? m == core || isRecord env mi || mi matches .thmInfo _ then continue
       if isInstanceCore env m || (← isAuthored env m) then words := m :: words
     fields := fields ++ [("records", toJson (records.map toString)), ("words", toJson (words.reverse.map toString))]
   if kind == "record" then
@@ -104,7 +130,7 @@ def contribution (env : Environment) (mod : Name) : MetaM Unit := do
   for n in env.header.moduleData[idx.toNat]!.constNames do
     if n == intake || !(← isAuthored env n) then continue
     let some ci := env.find? n | continue
-    if !isRecord ci then needsIntake := true
+    if !isRecord env ci then needsIntake := true
     decls := decls.push (← decl env mod n ci)
   let it ← match env.find? intake with
     | some _ => intakeJson (mkConst intake)
