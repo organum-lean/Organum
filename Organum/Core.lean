@@ -30,6 +30,7 @@ structure Certification where
   fingerprint : String   -- of its words, its Lean and its limits
   who         : String   -- tag of who said it
   day         : String   -- ISO day on which they did
+  deriving Repr, DecidableEq
 
 /-- what a proved claim rests on besides the kernel: its axioms, the records it
     reaches, the definitions its statement uses, and, for an answer, the
@@ -48,5 +49,6 @@ structure Retraction where
   who         : String   -- tag of who says so
   day         : String   -- ISO day on which they did
   replacement : Option String := none   -- the corrected record's name, if there is one
+  deriving Repr, DecidableEq
 
 end Organum
