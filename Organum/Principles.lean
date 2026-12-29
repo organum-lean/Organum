@@ -53,9 +53,6 @@ def Entry.about (e : Entry) : List String :=
   | .wrong r => r.record :: r.replacement.toList
   | _ => []
 
-/-- whether it says that something is so. A definition says what a word means, and a challenge asks. -/
-def Entry.states (e : Entry) : Bool := match e.what with | .definition | .challenge => false | _ => true
-
 /-- whether it is a record. -/
 def Entry.isRecord (e : Entry) : Bool := match e.what with | .record _ | .certified _ | .wrong _ => true | _ => false
 
@@ -82,7 +79,7 @@ def has (es : List Entry) (n : String) : Bool := es.any (·.name == n)
 /-! ## The principles, for one entry that comes to those already there -/
 
 /-- 1. What it says is proved in Lean, or it is a record. -/
-def provedOrRecord (allowed : List String) (e : Entry) : Bool := !e.states || e.isProved allowed || e.isRecord
+def provedOrRecord (allowed : List String) (e : Entry) : Bool := match e.what with | .proof .. => e.isProved allowed | _ => true
 
 /-- 2. It has a name, a fingerprint and a maker, and leaves nothing about them blank inside. -/
 def tagged (e : Entry) : Bool := !e.name.isEmpty && !e.fingerprint.isEmpty && !e.maker.isEmpty && e.signedInside
@@ -185,7 +182,7 @@ inductive Status where
 /-- the status of an entry. -/
 def status (allowed : List String) (es : List Entry) (e : Entry) : Status :=
   if stands es e.name = false then .fallen
-  else if e.states = false then .saysNothing
+  else if e.what = .definition ∨ e.what = .challenge then .saysNothing
   else if e.isRecord = true then .record
   else if e.isProved allowed = false then .unproved
   else if (ground es e.name).any fun n => (find es n).any (·.isRun) then .fromRun

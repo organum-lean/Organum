@@ -33,13 +33,12 @@ structure Certification where
   deriving Repr, DecidableEq
 
 /-- what a proved claim rests on besides the kernel: its axioms, the records it
-    reaches, the definitions its statement uses, and, for an answer, the
-    challenges it meets. Worked out from the proof, never typed. -/
+    reaches and the definitions its statement uses. Worked out from the proof,
+    never typed. -/
 structure Certificate where
   axioms      : List String
   records     : List String
   definitions : List String
-  answers     : List Certification := []
 
 /-- a note that a record is wrong, with the reason. Nothing is deleted:
     every certificate that lists the record shows the retraction. -/
