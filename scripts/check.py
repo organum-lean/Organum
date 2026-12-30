@@ -14,7 +14,9 @@ Environment for `check` (set by CI on pull requests; leave unset elsewhere):
   PR_AUTHOR       GitHub login of the pull request's author
   LAKE_URL        public base URL of the lake; objects are at LAKE_URL/<hash>
 """
-import datetime, hashlib, json, os, re, subprocess, sys, urllib.parse, urllib.request
+import datetime, functools, json, os, re, subprocess, sys, urllib.parse, urllib.request
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fingerprint
 
 BOT = "organum-bot[bot]"
 MAX_BYTES = 100_000
@@ -24,19 +26,26 @@ FORBIDDEN = ["axiom", "sorry", "native_decide", "run_cmd", "run_tac", "run_elab"
              "macro_rules", "elab_rules", "builtin_initialize", "declare_syntax_cat",
              "infix", "infixl", "infixr", "prefix", "postfix", "notation3", "simproc",
              "include_str", "include_bytes", "load_dynlib", "dbg_trace"]
-RECORD = r"R[0-9a-f]{16}"
+RECORD = r"R[0-9a-f]{32}"
+WAYS = r"manual|(fetch|formaliser|run|program|instrument|person|paper):\s?\S.*"      # as in Organum/Standard.lean
+
+RULES = r"Organum/(Core|Standard|Principles|Platform\w*)\.lean"      # the rules themselves. They aren't entries: maintainers change them, and all else is checked alike
 
 errors = []
 def err(msg): errors.append(msg)
 
 def record_name(e):
-    """R + first 16 hex of sha256 of the record's declaration (docstring to end),
-    with its own name replaced by R, so the name does not depend on itself."""
-    lines = open(path_of(e), encoding="utf-8").read().splitlines()
-    a, b = e["lines"]
-    own = short(e)
-    text = "\n".join(lines[a - 1:b]).replace(own, "R")
-    return "R" + hashlib.sha256(text.encode()).hexdigest()[:16]
+    """R + first 32 hex of the record's fingerprint (fingerprint.py), which leaves its own name out, so the name
+    does not depend on itself."""
+    return "R" + exported().record(e["name"], e["doc"])[:32]
+
+@functools.lru_cache(maxsize=None)
+def exported():
+    """What the built files declare, as data."""
+    out = subprocess.run(["lake", "env", "lean", "--run", "scripts/Export.lean", *("Organum." + f[:-5] for f in entry_files())],
+                         capture_output=True, text=True, encoding="utf-8")
+    if out.returncode: sys.exit("::error::Export.lean failed: " + (out.stderr + out.stdout).strip().replace("\n", " "))
+    return fingerprint.Data([out.stdout])
 
 def short(e): return e["name"].rsplit(".", 1)[-1]
 def path_of(e): return "Organum/" + e["module"][len("Organum."):] + ".lean"
@@ -122,10 +131,10 @@ def check_intake(e, author, today):
     if author != BOT and it.get("submitter") != author:
         err(f"{name}: submitter {it.get('submitter')!r} must be the PR author {author!r}")
     route = it.get("route", "")
-    if not (route == "manual" or re.fullmatch(r"(fetch|formaliser):\S+", route)):
-        err(f"{name}: route {route!r} must be manual, fetch:<api> or formaliser:<id>")
+    if not re.fullmatch(WAYS, route):
+        err(f"{name}: route {route!r} must be manual, or fetch, formaliser, run, program, instrument, person or paper with details after a colon")
     if author != BOT:
-        if route != "manual": err(f"{name}: only the bot may add {route.split(':')[0]} entries")
+        if route.startswith(("fetch", "formaliser")): err(f"{name}: only the bot may add {route.split(':')[0]} entries")
     src = it.get("source", "")
     if src != "none":
         if not re.fullmatch(r"sha256:[0-9a-f]{64}", src):
@@ -136,6 +145,17 @@ def check_intake(e, author, today):
             url = os.environ["LAKE_URL"].rstrip("/") + "/" + urllib.parse.quote(src)
             try: urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=30)
             except Exception as x: err(f"{name}: source {src} not in the lake ({x})")
+
+def check_retraction(e, by_name, author, today):
+    """A mark says why, who and when, and what replaces the record, if anything does."""
+    if not e.get("reason", "").strip(): err(f"{e['name']}: say why the record is wrong, in `reason`")
+    try:
+        if author and abs((datetime.date.fromisoformat(e.get("day", "")) - today).days) > 1: err(f"{e['name']}: day {e['day']}, today is {today} (UTC)")
+    except ValueError: err(f"{e['name']}: day must be an ISO date, got {e.get('day')!r}")
+    if not e.get("who") or author not in (None, BOT, e["who"]): err(f"{e['name']}: who {e.get('who')!r} must be the PR author {author!r}")
+    new = e.get("replacement")
+    if new and (new == e.get("retracts") or by_name.get("Organum." + new, {}).get("kind") != "record"):
+        err(f"{e['name']}: replacement {new!r} is not another record")
 
 def text():
     """Before any build: nothing in any entry may run while Lean reads it."""
@@ -156,8 +176,9 @@ def check():
         maintainer = author in maintainers(base)
         added = set()
         for status, path in changed():
-            if path == "Organum/Core.lean" or not path.startswith("Organum/"):
+            if re.fullmatch(RULES, path) or not path.startswith("Organum/"):
                 if not maintainer: err(f"{path}: only maintainers (MAINTAINERS) may change files other than entries")
+                if path != "Organum/Core.lean" and path.startswith("Organum/") and status != "D": added.add(path)
             elif status != "A": err(f"{path}: merged entries are permanent (status {status}); add a new entry instead")
             else: added.add(path)
     for path in sorted(added): shape(path)
@@ -169,7 +190,7 @@ def check():
     for e in es:
         if path_of(e) not in added: continue
         if "name" not in e:   # the file: its shared Intake
-            if base and not bootstrap and e["intake"]: check_intake(dict(e, name=e["module"], kind="file"), author, today)
+            if base and not bootstrap and e["intake"] and not re.fullmatch(RULES, path_of(e)): check_intake(dict(e, name=e["module"], kind="file"), author, today)
             continue
         if not e["name"].startswith("Organum."):
             err(f"{e['name']}: put every declaration in the namespace Organum")
@@ -178,11 +199,12 @@ def check():
             if short(e) != want: err(f"{e['name']}: a record is named by its hash: {want} (run check.py name)")
             if base and not bootstrap: check_intake(e, author, today)
         elif re.fullmatch(RECORD, short(e)):
-            err(f"{e['name']}: names like R + 16 hex are kept for records")
+            err(f"{e['name']}: names like R + 32 hex are kept for records")
         if e["kind"] == "retraction":
             target = by_name.get("Organum." + e.get("retracts", ""))
             if not target or target["kind"] != "record":
                 err(f"{e['name']}: retracts {e.get('retracts')!r}, which is not a record")
+            check_retraction(e, by_name, author if base and not bootstrap else None, today)
     for x in errors: print("::error::" + x)
     print(f"{len(by_name)} declarations, {len(added)} files checked, {len(errors)} errors")
     sys.exit(1 if errors else 0)
@@ -200,7 +222,7 @@ def certificates():
     """Every claim's certificate; records with a retraction are flagged, not removed."""
     es = entries()
     retracted = {"Organum." + e["retracts"]: e["name"] for e in es if e.get("kind") == "retraction"}
-    certs = {e["name"]: {"axioms": e["axioms"], "records": e["records"], "words": e["words"],
+    certs = {e["name"]: {"axioms": e["axioms"], "records": e["records"], "definitions": e["words"],
                          "retracted": {r: retracted[r] for r in e["records"] if r in retracted}}
              for e in es if e.get("kind") == "claim"}
     print(json.dumps(certs, indent=2))

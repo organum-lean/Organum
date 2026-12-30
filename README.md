@@ -13,6 +13,10 @@ is like the frame, what holds of the frame holds of the case.
 
 ```
 Organum/Core.lean     the few definitions everything rests on; read it first
+Organum/Standard.lean the rules that every program shares: answers, corrections, keys
+Organum/Principles.lean  the five principles behind them, and what is proved from them
+Organum/Platform*.lean   the rules of our own tool
+                      (maintainers change these files of rules; they aren't entries)
 Organum/<Name>.lean   one contribution per file: any number of words, records
                       and claims, sharing one Intake
 scripts/check.py      the checks Lean does not do itself
@@ -58,15 +62,18 @@ def MyName_intake : Intake :=
 end Organum
 ```
 
-- **Records** are named by their hash: write each with any placeholder `R` + 16 hex
+- **Records** are named by their hash: write each with any placeholder `R` + 32 hex
   digits, run `lake build` then `python3 scripts/check.py name Organum/<Name>.lean`,
-  which renames them throughout the file. The hash covers the record's declaration,
-  docstring included, so the name says exactly what was recorded.
-- **Retraction**: a declaration of type `Retraction` naming a record. Nothing is
+  which renames them throughout the file. The hash covers the record's words, its value,
+  how it came in and the types it uses, as `scripts/fingerprint.py` says, so the name
+  says exactly what was recorded.
+- **Retraction**: a declaration of type `Retraction` naming a record, with the reason, who
+  says so and when, and the record that replaces it, if there is one. Nothing is
   deleted; every certificate that uses the record shows the retraction.
 - Names are first come, first served: CI fails if two files declare the same name.
 
-`entered` is the day it merges (UTC), `submitter` your login, `route` `manual`.
+`entered` is the day it is entered (UTC), `submitter` your login here, `route` `manual` or
+another way in that `Organum/Standard.lean` lists.
 Fetched and formalised records (`fetch:` and `formaliser:` routes) come through the
 website's bot.
 
@@ -85,7 +92,9 @@ website's bot.
    checked before anything is built.
 5. Every `Intake.source` other than `none` exists in the lake.
 
-Pull requests that pass are merged automatically. There are no human reviewers.
+This library takes no entries from others yet. People publish in repositories of their own, with
+[organum-tool](https://github.com/organum-lean/organum-tool), where a maker is known by a key. The check here still goes by
+GitHub logins, and that changes to keys before the library opens.
 
 ## Use it
 

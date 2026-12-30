@@ -23,20 +23,20 @@ run () {  # run EXPECT LABEL [AUTHOR]: commit, build, check against BASE, then u
 
 # 1. one contribution (a record, a word, a claim), then a retraction of its record
 file Toy "/-- Toy: three pass/fail verdicts, a test fixture. -/
-def R0000000000000000 : Record (List Nat) := { value := [1, 1, 0], intake := $INT }
+def R00000000000000000000000000000000 : Record (List Nat) := { value := [1, 1, 0], intake := $INT }
 
 /-- number of values in a recorded list. -/
 def size (r : Record (List Nat)) : Nat := r.value.length
 
 /-- the toy record holds three values. -/
-theorem toy_has_three : size R0000000000000000 = 3 := by decide
+theorem toy_has_three : size R00000000000000000000000000000000 = 3 := by decide
 
 /-- how this file came in. -/
 def Toy_intake : Intake := $INT"
 lake build -q >/dev/null 2>&1; python3 scripts/check.py name Organum/Toy.lean >/dev/null
-REC=$(grep -o -m1 'R[0-9a-f]\{16\}' Organum/Toy.lean)
+REC=$(grep -o -m1 'R[0-9a-f]\{32\}' Organum/Toy.lean)
 file RetractToy "/-- the toy block was a test fixture. -/
-def RetractToy : Retraction := { record := \"$REC\", reason := \"test fixture\" }
+def RetractToy : Retraction := { record := \"$REC\", reason := \"test fixture\", who := \"$ME\", day := \"$TODAY\" }
 /-- how this file came in. -/
 def RetractToy_intake : Intake := $INT" "import Organum.Toy"
 git add -A; git -c user.name=t -c user.email=t@t commit -qm toy
@@ -51,7 +51,7 @@ theorem six_by_two : (6 : Rat) / 2 = 1 := by decide +kernel
 /-- how this file came in. -/
 def Divide_intake : Intake := $INT"
 python3 scripts/check.py text && lake build -q >/dev/null 2>&1
-got=$(python3 scripts/check.py certificates | python3 -c 'import json,sys; c=json.load(sys.stdin); print(c["Organum.six_by_two"]["words"], c["Organum.toy_has_three"]["words"])')
+got=$(python3 scripts/check.py certificates | python3 -c 'import json,sys; c=json.load(sys.stdin); print(c["Organum.six_by_two"]["definitions"], c["Organum.toy_has_three"]["definitions"])')
 if [ "$got" = "['Organum.oddDivision'] ['Organum.size']" ]; then echo "ok   certificate lists the words a claim uses, a redefined division included"
 else echo "FAIL words: $got"; fails=1; fi
 rm Organum/Divide.lean
@@ -95,14 +95,27 @@ file Bad "${W/\/-- w. -\//}";                        run fail "declaration witho
 file Bad "${W/def Bad_intake/def Other}";           run fail "no shared intake"
 file Bad "${W/\"$ME\"/\"someone\"}";                run fail "submitter is not the PR author"
 file Bad "${W/\"manual\"/\"fetch:openalex\"}";      run fail "fetch route without the bot"
+file Bad "${W/\"manual\"/\"hearsay\"}";              run fail "a way in that Organum doesn't know"
+M="/-- a mark. -/
+def Mark : Retraction := { record := \"$REC\", reason := \"why\", who := \"$ME\", day := \"$TODAY\" }
+/-- intake. -/
+def Mark_intake : Intake := $INT"
+file Mark "${M/\"why\"/\"\"}";                        run fail "a mark without a reason"
+file Mark "${M/who := \"$ME\"/who := \"someone\"}";   run fail "a mark in somebody else's name"
+file Mark "${M/ \}/, replacement := some \"$REC\" \}}"; run fail "a record that replaces itself"
 file Bad "${W/def Bad :/def size :}";           run fail "name another file already declares"
 echo "-- x" >> Organum/Toy.lean;                     run fail "edit of a merged file"
 rm Organum/RetractToy.lean;                          run fail "deletion of a merged file"
-sed "s/$REC/R1111111111111111/g; s/Toy_intake/Toy2_intake/; s/\\bsize\\b/size2/g; s/toy_has_three/toy3/" \
+sed "s/$REC/R11111111111111111111111111111111/g; s/Toy_intake/Toy2_intake/; s/\\bsize\\b/size2/g; s/toy_has_three/toy3/" \
   Organum/Toy.lean > Organum/Toy2.lean;              run fail "record not named by its hash"
 echo x > scripts/extra.txt;                          run fail "non-entry file from a non-maintainer"
 echo x > scripts/extra.txt;                          run pass "non-entry file from a maintainer" maint
 echo "-- x" >> Organum/Core.lean;                    run fail "Core change from a non-maintainer"
+echo "-- x" >> Organum/Standard.lean;                run fail "change of the rules from a non-maintainer"
+echo "-- x" >> Organum/Standard.lean;                run pass "change of the rules from a maintainer" maint
+file PlatformBad "${W//Bad/PlatformBad}";            run fail "new rules from a non-maintainer"
+S="${W//Bad/PlatformBad}"
+file PlatformBad "${S/:= 1/:= sorry}";                run fail "unfinished rules, also from a maintainer" maint
 file Good "${W//Bad/Good}
 /-- a second word in the same file. -/
 def Good2 : Nat := 2";                               run pass "a good file with two words"
