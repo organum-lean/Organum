@@ -32,6 +32,8 @@ structure Certified where
   id : String
   says : Certification
   ai : Bool
+  /-- whether whoever gave it signed it, or it stands in what they themselves made. Otherwise it is only somebody's word that they gave it. -/
+  signed : Bool
   deriving Repr, DecidableEq
 
 /-- whether whoever gave a certification marked it as wrong. A mark is a `Retraction` whose `record` is the certification's own name. -/
@@ -39,7 +41,7 @@ def takenBack (marks : List Retraction) (c : Certified) : Bool := marks.any fun 
 
 /-- the certifications of what has this fingerprint that still stand. A challenge can have several: a person can certify it, and an AI too. -/
 def standingFor (asked : String) (marks : List Retraction) (cs : List Certified) : List Certified :=
-  cs.filter fun c => c.says.fingerprint == asked && !takenBack marks c
+  cs.filter fun c => c.signed && c.says.fingerprint == asked && !takenBack marks c
 
 /-- that somebody compared a record with its source. -/
 structure Comparison where
@@ -105,7 +107,8 @@ inductive Outcome
 /-- why no certification stands. -/
 def uncertified (k : Known) : String :=
   if k.certified = [] then "nobody has certified the challenge"
-  else if k.certified.all (·.says.fingerprint ≠ k.asked) = true then "the challenge changed since it was certified"
+  else if k.certified.all (!·.signed) = true then "whoever is said to have certified the challenge didn't sign that"
+  else if k.certified.all (fun c => !c.signed || c.says.fingerprint != k.asked) = true then "the challenge changed since it was certified"
   else "whoever certified the challenge marked that as wrong"
 
 /-- what is said of a result: the whole decision. -/
@@ -155,10 +158,10 @@ theorem uncompared_none {people : Option (List String)} {done : List Comparison}
   have := List.filter_eq_nil_iff.mp (List.map_eq_nil_iff.mp h) r hr
   simpa using this
 
-/-- **accepted**: it states exactly the challenge; there is a certification; each of those named is of the challenge as it is now, and whoever gave it didn't mark it as wrong; and every
+/-- **accepted**: it states exactly the challenge; there is a certification; each of those named is of the challenge as it is now, signed by whoever gave it, and they didn't mark it as wrong; and every
     record behind the proof was entered by somebody, and fetched from somewhere, that the challenge allows, and compared as it asks. -/
 theorem accepted_outcome_means {α : Type} {r : Reading α} {start : α} {found : Search α} {k : Known} {cs : List Certified} (h : outcome r start found k = .accepted cs) :
-    k.answers = true ∧ cs ≠ [] ∧ (∀ c ∈ cs, c ∈ k.certified ∧ c.says.fingerprint = k.asked ∧ ∀ m ∈ k.marks, m.record = c.id → m.who ≠ c.says.who) ∧
+    k.answers = true ∧ cs ≠ [] ∧ (∀ c ∈ cs, c ∈ k.certified ∧ c.signed = true ∧ c.says.fingerprint = k.asked ∧ ∀ m ∈ k.marks, m.record = c.id → m.who ≠ c.says.who) ∧
     ∀ m, Leads r.uses start m → r.isRecord m = true → ∃ o ∈ k.origins, o.record = r.name m ∧
       (∀ ps, k.limits.people = some ps → ∃ w ∈ ps, o.who = some w) ∧ (∀ ss, k.limits.sources = some ss → ∃ s ∈ ss, o.source = some s) ∧
       (∀ ps, k.comparedBy = some ps → ∃ c ∈ k.comparisons, c.record = r.name m ∧ c.who ∈ ps) := by
@@ -170,7 +173,7 @@ theorem accepted_outcome_means {α : Type} {r : Reading α} {start : α} {found 
   · rw [← hs] at hx
     obtain ⟨a, b⟩ := List.mem_filter.mp hx
     simp only [takenBack, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true', List.any_eq_false, not_and] at b
-    exact ⟨a, b.1, fun n hn e => b.2 n hn e⟩
+    exact ⟨a, b.1.1, b.1.2, fun n hn e => b.2 n hn e⟩
   · obtain ⟨_, _, _, _, l⟩ := accepted_follows_the_rules hd
     obtain ⟨_, _, o, ho, n, p, s⟩ := (l m hm).2 hr
     exact ⟨o, ho, n, p, s, fun ps hp => uncompared_none hu ps hp _ (List.mem_map.mpr ⟨o, ho, n⟩)⟩
@@ -207,7 +210,7 @@ theorem taken_back_ends_it {α : Type} (r : Reading α) (start : α) (found : Se
   obtain ⟨_, n, l, _⟩ := accepted_outcome_means a
   obtain ⟨c, hc⟩ := List.exists_mem_of_ne_nil cs n
   obtain ⟨m, hm, i, w⟩ := h c (l c hc).1
-  exact (l c hc).2.2 m hm i w
+  exact (l c hc).2.2.2 m hm i w
 
 end Organum.Platform
 
