@@ -62,7 +62,7 @@ theorem ai_is_only_a_tag (d : Declared) (l : List String) : ({ d with ais := l }
 def Publication.refusal (c : Publication) : Option String :=
   if c.errors ≠ [] then some ("the check found something wrong: " ++ "; ".intercalate c.errors)
   else if ¬ ∀ k ∈ c.certificates, assumesOnly leansAxioms k = true then some "a proof assumes something that is not proved"
-  else if ¬ ∀ i ∈ c.intakes, complete i = true then some "a record does not say how it came in, or not in a way that Organum knows"
+  else if ¬ ∀ i ∈ c.intakes, complete i = true then some "a record does not say how it came in"
   else if ¬ ∀ i ∈ c.intakes, i.submitter = c.tag then some "a record carries somebody else's tag"
   else match c.declared with
     | none => some "the author has not made the declarations"
@@ -118,7 +118,7 @@ structure Policy where
   checks : List String
   /-- the repositories that Organum blocks; nothing if the list could not be read. -/
   blocked : Option (List String)
-  /-- the keys known for each tag that was used before. -/
+  /-- the lists of keys known for each tag that was used before. A tag has more than one if they part somewhere. -/
   keys : List (String × List Key)
   /-- the tags of the people whose work the person uses. -/
   allowed : List String
@@ -126,6 +126,9 @@ structure Policy where
 
 /-- the only computers whose word is taken: GitHub's own, since anyone can bring one of theirs. -/
 def githubs : String := "github-hosted"
+
+/-- the lists of keys known for a tag. -/
+def Policy.known (p : Policy) (tag : String) : List (List Key) := (p.keys.filter (·.1 == tag)).map (·.2)
 
 /-- why a file may not be used, whoever asks. -/
 def Policy.doubt (p : Policy) (o : Offer) : Option String :=
@@ -136,7 +139,7 @@ def Policy.doubt (p : Policy) (o : Offer) : Option String :=
     else if a.computer ≠ githubs then some "its check did not run on GitHub's own computers"
     else if a.digest ≠ o.digest then some "it is not the file that was checked"
     else if o.signed = false then some "its maker's signature is missing or not valid"
-    else if ∃ x ∈ p.keys, x.1 = o.tag ∧ fits x.2 o.keys a.time = false then some "it is signed with another key than the one known here for its maker"
+    else if countsAs (p.known o.tag) o.keys a.time = false then some "it is signed with another key than the one known here for its maker"
     else match blocked with
       | none => some "the blocklist could not be read, so nothing new is taken in"
       | some l => if a.repository ∈ l then some "Organum blocks this repository" else none
@@ -146,10 +149,10 @@ def Policy.refusal (p : Policy) (o : Offer) : Option String :=
   (p.doubt o).or (if o.tag ∈ p.allowed then none else some "you have not allowed work by this maker yet")
 
 /-- what is used was allowed by the person, and is the very file that Organum's own check passed on GitHub's computers, from a
-    repository that isn't blocked, signed by its maker with a key that fits those known for the maker's tag. -/
+    repository that isn't blocked, signed by its maker with a key that counts among those known for the maker's tag. -/
 theorem used_means {p : Policy} {o : Offer} (h : p.refusal o = none) : o.tag ∈ p.allowed ∧
     ∃ a, o.attestation = some a ∧ a.check ∈ p.checks ∧ a.computer = githubs ∧ a.digest = o.digest ∧
-      o.signed = true ∧ (∀ l, (o.tag, l) ∈ p.keys → fits l o.keys a.time = true) ∧ ∃ l, p.blocked = some l ∧ a.repository ∉ l := by
+      o.signed = true ∧ countsAs (p.known o.tag) o.keys a.time = true ∧ ∃ l, p.blocked = some l ∧ a.repository ∉ l := by
   rw [Policy.refusal, Option.or_eq_none_iff] at h
   obtain ⟨h, g⟩ := h
   refine ⟨by simpa using g, ?_⟩
@@ -160,8 +163,7 @@ theorem used_means {p : Policy} {o : Offer} (h : p.refusal o = none) : o.tag ∈
     repeat' split at h
     all_goals first | cases h | skip
     next h1 h2 h3 hs h4 _ l hl hb =>
-    refine ⟨a, e, by simpa using h1, by simpa using h2, by simpa using h3, by simpa using hs, fun c hc => ?_, l, hl, hb⟩
-    exact Bool.not_eq_false _ ▸ fun hn => h4 ⟨_, hc, rfl, hn⟩
+    refine ⟨a, e, by simpa using h1, by simpa using h2, by simpa using h3, by simpa using hs, by simpa using h4, l, hl, hb⟩
 
 /-! ## Take back -/
 

@@ -15,14 +15,14 @@ namespace Organum.Standard
 
 /-! ## Records -/
 
-/-- the ways in that an entry may name, before a colon and any details. -/
-def ways : List String := ["manual", "fetch", "formaliser", "run", "program", "instrument", "person", "paper"]
+/-- the ways in that have a name, before a colon and any details. A program shows any other way as it is written, and refuses nothing for it. -/
+def ways : List String := ["manual", "fetch", "formaliser", "run", "program", "instrument", "person", "paper", "other"]
 
 /-- the way in that a route names. -/
 def way (route : String) : String := String.ofList (route.toList.takeWhile (· ≠ ':'))
 
-/-- whether an entry leaves nothing blank about how it came in, and names a known way in. -/
-def complete (i : Intake) : Bool := [i.source, i.entered, i.route, i.submitter].all (!·.isEmpty) && ways.contains (way i.route)
+/-- whether an entry leaves nothing blank about how it came in. What isn't known is written as unknown. -/
+def complete (i : Intake) : Bool := [i.source, i.entered, i.route, i.submitter].all (!·.isEmpty)
 
 /-- whether a record is what a program gave. -/
 def ran (i : Intake) : Bool := way i.route = "run" || way i.route = "program"
@@ -127,11 +127,10 @@ structure Mark where
   owner : String
   retraction : Retraction
 
-/-- why a mark may not be made, if it may not. -/
+/-- why a mark can't be read as one, if it can't. One without a reason or a day still counts, and readers see that these are not known. -/
 def refusalToMark (r : Retraction) : Option String :=
   if r.record.isEmpty = true then some "say which record is wrong"
-  else if r.reason.isEmpty = true then some "say why it is wrong"
-  else if (r.who.isEmpty || r.day.isEmpty) = true then some "say who marks it as wrong, and on which day"
+  else if r.who.isEmpty = true then some "say who marks it as wrong"
   else if r.replacement = some r.record then some "a record can't replace itself"
   else none
 
@@ -162,6 +161,8 @@ structure Key where
   /-- the key that may announce the next one if this one is lost. -/
   spare : String
   since : String
+  /-- whether the spare key announced this one, and not the key before it. -/
+  bySpare : Bool := false
   deriving Repr, DecidableEq
 
 /-- whether work signed at `time` by the last of the keys `offered` fits the keys known for that tag: it has all of them and perhaps
@@ -191,6 +192,68 @@ theorem old_key_ends {known offered : List Key} {time : String} {later : Key} (h
 theorem others_refused {known offered : List Key} {time : String} (h : fits known offered time = true) : known <+: offered ∨ offered <+: known := by
   simp only [fits, Bool.and_eq_true, Bool.or_eq_true] at h
   exact h.2.imp List.isPrefixOf_iff_prefix.mp fun p => List.isPrefixOf_iff_prefix.mp p.1.1
+
+/-- where two lists of one maker's keys part: the first keys that differ. Nothing if one list is the beginning of the other. -/
+def rivals : List Key → List Key → Option (Key × Key)
+  | a :: as, b :: bs => if a = b then rivals as bs else some (a, b)
+  | _, _ => none
+
+/-- whether the first list counts instead of the second: they part, and only the first goes on with a key that the spare announced. A thief who has
+    the key of every day doesn't have the spare. -/
+def beats (a b : List Key) : Bool :=
+  match rivals a b with
+  | some (x, y) => x.bySpare && !y.bySpare
+  | none => false
+
+/-- whether work signed at `time` by the last of the keys `offered` counts as this maker's, when these lists of their keys are known. A list that another one
+    beats plays no part. If two lists part and neither beats the other, nothing after that counts on either. -/
+def countsAs (known : List (List Key)) (offered : List Key) (time : String) : Bool :=
+  !offered.isEmpty && !known.any (beats · offered) && (known.filter fun k => !beats offered k && !known.any (beats · k)).all (fits · offered time)
+
+/-- one list is known, and it isn't beaten: then only what fits it counts. -/
+theorem counts_fits {k offered : List Key} {time : String} (h : countsAs [k] offered time = true) (b : beats offered k = false) (s : beats k k = false) :
+    fits k offered time = true := by
+  simp only [countsAs, List.any_cons, List.any_nil, Bool.or_false, Bool.and_eq_true, List.all_eq_true, List.mem_filter] at h
+  exact h.2 k ⟨by simp, by simp [b, s]⟩
+
+/-- a list never parts from itself. -/
+theorem beats_self (k : List Key) : beats k k = false := by
+  have : rivals k k = none := by induction k with | nil => rfl | cons a as ih => simp [rivals, ih]
+  simp [beats, this]
+
+/-- work on a list that the spare's list beats never counts. -/
+theorem spare_beats {known : List (List Key)} {k offered : List Key} (time : String) (h : k ∈ known) (b : beats k offered = true) : countsAs known offered time = false := by
+  have : known.any (beats · offered) = true := List.any_eq_true.mpr ⟨k, h, b⟩
+  simp [countsAs, this]
+
+/-- lists that part don't fit each other. -/
+theorem rivals_unfit {a b : List Key} {x : Key × Key} (h : rivals a b = some x) : ¬ a <+: b ∧ ¬ b <+: a := by
+  induction a generalizing b with
+  | nil => simp [rivals] at h
+  | cons c as ih =>
+    cases b with
+    | nil => simp [rivals] at h
+    | cons d bs =>
+      by_cases e : c = d
+      · subst e
+        simp only [rivals, ite_true] at h
+        simpa [List.cons_prefix_cons] using ih h
+      · simp [List.cons_prefix_cons, e, Ne.symm e]
+
+/-- if two lists part and the spare doesn't decide it, what is signed after that counts on neither. -/
+theorem tie_ends {known : List (List Key)} {k offered : List Key} {x : Key × Key} (time : String) (h : k ∈ known) (r : rivals k offered = some x)
+    (b : beats offered k = false) (s : ∀ l ∈ known, beats l k = false) : countsAs known offered time = false := by
+  cases c : countsAs known offered time with
+  | false => rfl
+  | true =>
+    simp only [countsAs, Bool.and_eq_true, List.all_eq_true, List.mem_filter] at c
+    have f := c.2 k ⟨h, by
+      have : known.any (beats · k) = false := List.any_eq_false.mpr fun l hl => by simp [s l hl]
+      simp [b, this]⟩
+    have := rivals_unfit r
+    rcases others_refused f with p | p
+    · exact absurd p this.1
+    · exact absurd p this.2
 
 end Organum.Standard
 
