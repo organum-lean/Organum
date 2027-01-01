@@ -1,0 +1,6 @@
+# The layout and the common mistakes that `ruff` checks in CI: ruff format . && ruff check .
+line-length = 100
+target-version = "py311"
+
+[lint]
+select = ["E", "F", "I", "B", "C4", "SIM", "UP"]
