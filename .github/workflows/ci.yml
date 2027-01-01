@@ -1,4 +1,4 @@
-# The only gate (build spec section 5). Holds no secrets.
+# The only gate (see Rules in README.md). Holds no secrets.
 name: CI
 on:
   pull_request:
@@ -36,6 +36,15 @@ jobs:
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           LAKE_URL: ${{ vars.LAKE_URL }}
       - run: python3 scripts/check.py certificates
+
+  # The layout of the scripts, and common mistakes. The rules are in ruff.toml.
+  style:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pipx install ruff==0.17.8
+      - run: ruff format --check .
+      - run: ruff check .
 
   # Checks the checks: planted faults must turn them red.
   selftest:
